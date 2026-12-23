@@ -45,9 +45,9 @@ export class MimeHeaderDecoder {
     const normalized: string = charset.trim().toLowerCase() === 'utf8' ? 'utf-8' :
       charset.trim().toLowerCase();
     try {
-      return new util.TextDecoder(normalized).decode(bytes);
+      return new util.TextDecoder(normalized).decodeToString(bytes);
     } catch (_error) {
-      return new util.TextDecoder('utf-8').decode(bytes);
+      return new util.TextDecoder('utf-8').decodeToString(bytes);
     }
   }
 }

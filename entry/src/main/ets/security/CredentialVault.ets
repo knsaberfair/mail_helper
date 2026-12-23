@@ -54,7 +54,11 @@ export class HuksCredentialVault implements CredentialVault {
       }
     }
     if (!exists) {
-      await huks.generateKeyItem(KEY_ALIAS, { properties: this.keyProperties() });
+      try {
+        await huks.generateKeyItem(KEY_ALIAS, { properties: this.keyProperties() });
+      } catch (error) {
+        throw new Error(`创建安全密钥失败：${describeError(error)}`);
+      }
     }
   }
 
@@ -66,7 +70,11 @@ export class HuksCredentialVault implements CredentialVault {
         throw new Error(`重置安全密钥失败：${describeError(error)}`);
       }
     }
-    await huks.generateKeyItem(KEY_ALIAS, { properties: this.keyProperties() });
+    try {
+      await huks.generateKeyItem(KEY_ALIAS, { properties: this.keyProperties() });
+    } catch (error) {
+      throw new Error(`重新创建安全密钥失败：${describeError(error)}`);
+    }
   }
 
   private async crypt(data: Uint8Array, purpose: huks.HuksKeyPurpose, iv: Uint8Array): Promise<Uint8Array> {
@@ -106,33 +114,45 @@ export class HuksCredentialVault implements CredentialVault {
   }
 
   async save(accountId: string, secret: string): Promise<string> {
-    const reference: string = `credential_${accountId}`;
-    const iv: Uint8Array = cryptoFramework.createRandom().generateRandomSync(16).data;
-    const encrypted: Uint8Array = await this.crypt(this.encoder.encodeInto(secret),
-      huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_ENCRYPT, iv);
-    const stored: Uint8Array = new Uint8Array(iv.length + encrypted.length);
-    stored.set(iv, 0);
-    stored.set(encrypted, iv.length);
-    await this.storage.put(reference, stored);
-    await this.storage.flush();
-    return reference;
+    try {
+      const reference: string = `credential_${accountId}`;
+      const iv: Uint8Array = cryptoFramework.createRandom().generateRandomSync(16).data;
+      const encrypted: Uint8Array = await this.crypt(this.encoder.encodeInto(secret),
+        huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_ENCRYPT, iv);
+      const stored: Uint8Array = new Uint8Array(iv.length + encrypted.length);
+      stored.set(iv, 0);
+      stored.set(encrypted, iv.length);
+      await this.storage.put(reference, stored);
+      await this.storage.flush();
+      return reference;
+    } catch (error) {
+      throw new Error(`保存安全凭据失败：${describeError(error)}`);
+    }
   }
 
   async read(reference: string): Promise<string> {
-    const value: preferences.ValueType = await this.storage.get(reference, new Uint8Array(0));
-    if (!(value instanceof Uint8Array) || value.length <= 16) {
-      return '';
+    try {
+      const value: preferences.ValueType = await this.storage.get(reference, new Uint8Array(0));
+      if (!(value instanceof Uint8Array) || value.length <= 16) {
+        return '';
+      }
+      const iv: Uint8Array = value.slice(0, 16);
+      const encrypted: Uint8Array = value.slice(16);
+      const clear: Uint8Array = await this.crypt(encrypted,
+        huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_DECRYPT, iv);
+      return this.decoder.decodeToString(clear);
+    } catch (error) {
+      throw new Error(`读取安全凭据失败：${describeError(error)}`);
     }
-    const iv: Uint8Array = value.slice(0, 16);
-    const encrypted: Uint8Array = value.slice(16);
-    const clear: Uint8Array = await this.crypt(encrypted,
-      huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_DECRYPT, iv);
-    return this.decoder.decode(clear);
   }
 
   async remove(reference: string): Promise<void> {
-    await this.storage.delete(reference);
-    await this.storage.flush();
+    try {
+      await this.storage.delete(reference);
+      await this.storage.flush();
+    } catch (error) {
+      throw new Error(`删除安全凭据失败：${describeError(error)}`);
+    }
   }
 }
 

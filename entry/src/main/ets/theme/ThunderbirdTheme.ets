@@ -1,22 +1,23 @@
 export class ThunderbirdTheme {
-  // Stitch: Efficient Harmony Assistant
-  static readonly primary: string = '#007DFF';
-  static readonly primaryPressed: string = '#0064D9';
+  // Cool indigo keeps the mail UI calm while preserving strong action contrast.
+  static readonly primary: string = '#5367F8';
+  static readonly primaryPressed: string = '#4355DB';
   static readonly onPrimary: string = '#FFFFFF';
-  static readonly primaryContainer: string = '#E8F3FF';
-  static readonly onPrimaryContainer: string = '#004491';
-  static readonly surface: string = '#F8F9FB';
+  static readonly primaryContainer: string = '#EEF2FF';
+  static readonly onPrimaryContainer: string = '#303F9F';
+  static readonly surface: string = '#F5F7FA';
   static readonly surfaceLowest: string = '#FFFFFF';
-  static readonly surfaceLow: string = '#F2F4F6';
-  static readonly surfaceContainer: string = '#ECEEF0';
-  static readonly surfaceHigh: string = '#E6E8EA';
-  static readonly surfaceHighest: string = '#E0E3E5';
-  static readonly onSurface: string = '#191C1E';
-  static readonly onSurfaceVariant: string = '#414754';
-  static readonly outline: string = '#717786';
-  static readonly outlineVariant: string = '#DDE1E7';
-  static readonly cardBorder: string = '#E5E5E5';
-  static readonly infoContainer: string = '#EAF3FF';
+  static readonly surfaceLow: string = '#F0F3F8';
+  static readonly surfaceContainer: string = '#E9EDF4';
+  static readonly surfaceHigh: string = '#E3E8F0';
+  static readonly surfaceHighest: string = '#DCE2EB';
+  static readonly onSurface: string = '#172033';
+  static readonly onSurfaceVariant: string = '#5B6578';
+  static readonly outline: string = '#8791A3';
+  static readonly outlineVariant: string = '#DCE2EB';
+  static readonly cardBorder: string = '#E8ECF2';
+  static readonly infoContainer: string = '#EEF2FF';
+  static readonly shadow: string = '#140F172A';
   static readonly error: string = '#BA1A1A';
   static readonly errorContainer: string = '#FFDAD6';
   static readonly warning: string = '#8A5100';

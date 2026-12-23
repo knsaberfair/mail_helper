@@ -4,6 +4,9 @@ import { MailNotificationService } from '../service/MailNotificationService';
 import { common } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { BackgroundSyncScheduler } from '../service/BackgroundSyncScheduler';
+import { BackendApi } from '../service/BackendApi';
+import { PushRegistrationService } from '../push/PushRegistrationService';
+import { describeError } from '../service/ErrorFormatter';
 
 interface SettingsDetailParams {
   section?: string;
@@ -15,6 +18,7 @@ struct SettingsDetail {
   private repository: LocalMailRepository = LocalMailRepository.shared();
   private notificationService: MailNotificationService = new MailNotificationService();
   private backgroundScheduler: BackgroundSyncScheduler = new BackgroundSyncScheduler();
+  private backendApi: BackendApi = new BackendApi(this.repository);
   private pendingSettingWrite: Promise<void> = Promise.resolve();
   @State private section: string = 'mail_list';
   @State private settingsLoaded: boolean = false;
@@ -28,6 +32,10 @@ struct SettingsDetail {
   @State private wifiOnly: boolean = false;
   @State private remoteImages: boolean = false;
   @State private protectContent: boolean = true;
+  @State private deviceRegistered: boolean = false;
+  @State private registrationCode: string = '';
+  @State private registrationStatus: string = '';
+  @State private registeringDevice: boolean = false;
 
   aboutToAppear(): void {
     const params: SettingsDetailParams = this.getUIContext().getRouter().getParams() as SettingsDetailParams;
@@ -52,6 +60,11 @@ struct SettingsDetail {
       this.wifiOnly = await this.loadBoolean('sync_wifi_only', false);
       this.remoteImages = await this.loadBoolean('remote_images', false);
       this.protectContent = await this.loadBoolean('protect_content', true);
+      const installationId: string = await this.repository.getSetting('push_installation_id', '');
+      this.deviceRegistered = installationId.length > 0;
+      const lastRegistrationError: string = await this.repository.getSetting('push_last_error', '');
+      this.registrationStatus = this.deviceRegistered ? '此设备已完成安全注册' :
+        (lastRegistrationError.length > 0 ? lastRegistrationError : '需要一次性设备注册码才能启用实时推送');
     } finally {
       this.settingsLoaded = true;
     }
@@ -76,10 +89,45 @@ struct SettingsDetail {
     if (enabled && !await this.notificationService.requestPermission(context)) {
       this.notificationsEnabled = false;
       await this.saveBoolean('notifications_enabled', false);
+      await this.syncPushPreferences();
       return;
     }
     this.notificationsEnabled = enabled;
     await this.saveBoolean('notifications_enabled', enabled);
+    await this.syncPushPreferences();
+  }
+
+  private async changeQuietHours(enabled: boolean): Promise<void> {
+    this.quietHours = enabled;
+    await this.saveBoolean('notifications_quiet_hours', enabled);
+    await this.syncPushPreferences();
+  }
+
+  private async syncPushPreferences(): Promise<void> {
+    try {
+      await this.backendApi.updateNotificationPreferences(this.notificationsEnabled, this.quietHours);
+    } catch (_error) {
+    }
+  }
+
+  private async registerDevice(): Promise<void> {
+    const code: string = this.registrationCode.trim();
+    if (code.length === 0 || this.registeringDevice) {
+      this.registrationStatus = '请输入服务端生成的一次性设备注册码';
+      return;
+    }
+    this.registeringDevice = true;
+    this.registrationStatus = '正在注册此设备…';
+    try {
+      await new PushRegistrationService(this.repository).registerWithCode(code);
+      this.deviceRegistered = true;
+      this.registrationCode = '';
+      this.registrationStatus = '设备注册成功，注册码已失效，公开注册已关闭';
+    } catch (error) {
+      this.registrationStatus = `设备注册失败：${describeError(error)}`;
+    } finally {
+      this.registeringDevice = false;
+    }
   }
 
   private async changeContentProtection(enabled: boolean): Promise<void> {
@@ -179,9 +227,33 @@ struct SettingsDetail {
           })
         this.toggleRow('安静时段', '夜间同步时不发出声音和振动', this.quietHours,
           (value: boolean) => {
-            this.quietHours = value;
-            this.saveBoolean('notifications_quiet_hours', value);
+            this.changeQuietHours(value);
           })
+        Column({ space: 12 }) {
+          Row() {
+            Column({ space: 4 }) {
+              Text('设备安全注册').fontSize(15).fontWeight(FontWeight.Medium)
+                .fontColor(ThunderbirdTheme.onSurface)
+              Text(this.registrationStatus).fontSize(12).lineHeight(18)
+                .fontColor(ThunderbirdTheme.onSurfaceVariant)
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          }.width('100%')
+          if (!this.deviceRegistered) {
+            TextInput({ placeholder: '输入一次性设备注册码', text: this.registrationCode })
+              .width('100%').height(46).fontSize(14).backgroundColor(ThunderbirdTheme.surfaceLow)
+              .borderRadius(ThunderbirdTheme.controlRadius)
+              .onChange((value: string) => this.registrationCode = value.toUpperCase())
+            Button(this.registeringDevice ? '正在注册…' : '注册此设备')
+              .width('100%').height(44).fontSize(14).fontColor(ThunderbirdTheme.onPrimary)
+              .backgroundColor(ThunderbirdTheme.primary).borderRadius(ThunderbirdTheme.pillRadius)
+              .enabled(!this.registeringDevice && this.registrationCode.trim().length > 0)
+              .onClick(() => this.registerDevice())
+          }
+        }
+        .width('100%').padding(16).margin({ bottom: 8 })
+        .backgroundColor(ThunderbirdTheme.surfaceLowest)
+        .border({ width: 1, color: ThunderbirdTheme.cardBorder })
+        .borderRadius(ThunderbirdTheme.cardRadius)
       } else if (this.section === 'sync') {
         this.toggleRow('后台同步', '允许应用在后台检查新邮件', this.backgroundSync,
           (value: boolean) => {

@@ -8,8 +8,6 @@ import { ThunderbirdTheme } from '../theme/ThunderbirdTheme';
 struct Accounts {
   private repository: LocalMailRepository = LocalMailRepository.shared();
   @State private accounts: EmailAccount[] = [];
-  @State private showSearch: boolean = false;
-  @State private searchText: string = '';
   @State private lastSyncTexts: string[] = [];
 
   onPageShow(): void {
@@ -46,11 +44,6 @@ struct Accounts {
   }
 
   private showToast(_message: string): void {
-  }
-
-  private matches(value: string): boolean {
-    const keyword: string = this.searchText.trim().toLowerCase();
-    return keyword.length === 0 || value.toLowerCase().includes(keyword);
   }
 
   private openSection(section: string): void {
@@ -129,79 +122,40 @@ struct Accounts {
           .onClick(() => this.getUIContext().getRouter().back())
         Text('账户与设置').layoutWeight(1).fontSize(20).fontWeight(FontWeight.Bold)
           .fontColor(ThunderbirdTheme.onSurface)
-        Button() {
-          Image(this.showSearch ? $r('app.media.ic_close') : $r('app.media.ic_search'))
-            .width(22).height(22).objectFit(ImageFit.Contain)
-        }
-          .width(44).height(48).backgroundColor(Color.Transparent)
-          .onClick(() => {
-            this.showSearch = !this.showSearch;
-            if (!this.showSearch) this.searchText = '';
-          })
+        Row() {}.width(44).height(48)
       }
       .width('100%').height(56).padding({ left: 4, right: 8 }).backgroundColor(ThunderbirdTheme.surface)
-
-      if (this.showSearch) {
-        Row() {
-          Row({ space: 8 }) {
-            Image($r('app.media.ic_search')).width(20).height(20).objectFit(ImageFit.Contain)
-            TextInput({ placeholder: '搜索账户或设置', text: this.searchText })
-              .layoutWeight(1).height(44).backgroundColor(Color.Transparent)
-              .onChange((value: string) => this.searchText = value)
-          }.width('100%').height(46).padding({ left: 14, right: 14 })
-            .backgroundColor(ThunderbirdTheme.surfaceContainer)
-            .borderRadius(ThunderbirdTheme.pillRadius)
-        }.width('100%').padding({ left: 16, right: 16, bottom: 8 })
-      }
 
       Scroll() {
         Column() {
           Text('账户').width('100%').fontSize(13).fontWeight(FontWeight.Bold).fontColor(ThunderbirdTheme.primary)
             .padding({ left: 2, top: 14, bottom: 10 })
           ForEach(this.accounts, (account: EmailAccount) => {
-            if (this.matches(`${account.displayName} ${account.email}`)) {
-              this.accountRow(account)
-            }
+            this.accountRow(account)
           }, (account: EmailAccount) => `${account.id}_${account.syncEnabled ? 'on' : 'off'}`)
-          if (this.matches('添加账户 QQ 163 Gmail Outlook IMAP')) {
-            Button() {
-              Row({ space: 8 }) {
-                Image($r('app.media.ic_add')).width(20).height(20).objectFit(ImageFit.Contain)
-                  .fillColor(ThunderbirdTheme.onPrimary)
-                Text('添加账户').fontSize(14).fontWeight(FontWeight.Bold).fontColor(ThunderbirdTheme.onPrimary)
-              }
+          Button() {
+            Row({ space: 8 }) {
+              Image($r('app.media.ic_add')).width(20).height(20).objectFit(ImageFit.Contain)
+                .fillColor(ThunderbirdTheme.onPrimary)
+              Text('添加账户').fontSize(14).fontWeight(FontWeight.Bold).fontColor(ThunderbirdTheme.onPrimary)
             }
-            .width('100%').height(48).backgroundColor(ThunderbirdTheme.primary)
-            .borderRadius(ThunderbirdTheme.controlRadius).margin({ top: 2, bottom: 4 })
-            .onClick(() => this.getUIContext().getRouter().pushUrl({ url: 'pages/AddAccount' }).catch(() => {}))
           }
+          .width('100%').height(48).backgroundColor(ThunderbirdTheme.primary)
+          .borderRadius(ThunderbirdTheme.controlRadius).margin({ top: 2, bottom: 4 })
+          .onClick(() => this.getUIContext().getRouter().pushUrl({ url: 'pages/AddAccount' }).catch(() => {}))
 
           Text('常规设置').width('100%').fontSize(13).fontWeight(FontWeight.Bold).fontColor(ThunderbirdTheme.primary)
             .padding({ left: 2, top: 26, bottom: 10 })
-          if (this.matches('邮件列表 显示密度 预览')) {
-            this.settingRow($r('app.media.ic_mail'), '邮件列表', '显示密度与正文预览', () => this.openSection('mail_list'))
-          }
-          if (this.matches('滑动手势 归档 删除')) {
-            this.settingRow($r('app.media.ic_swipe'), '滑动手势', '快速操作开关与左滑动作', () => this.openSection('swipe'))
-          }
-          if (this.matches('通知 新邮件 安静时段')) {
-            this.settingRow($r('app.media.ic_notifications'), '通知', '新邮件通知与安静时段', () => this.openSection('notifications'))
-          }
-          if (this.matches('同步 后台 Wi-Fi 流量')) {
-            this.settingRow($r('app.media.ic_sync'), '同步', '后台同步与网络限制', () => this.openSection('sync'))
-          }
-          if (this.matches('隐私 安全 远程图片 邮件保护')) {
-            this.settingRow($r('app.media.ic_lock'), '隐私与安全', '远程图片与内容保护', () => this.openSection('privacy'))
-          }
+          this.settingRow($r('app.media.ic_mail'), '邮件列表', '显示密度与正文预览', () => this.openSection('mail_list'))
+          this.settingRow($r('app.media.ic_swipe'), '滑动手势', '快速操作开关与左滑动作', () => this.openSection('swipe'))
+          this.settingRow($r('app.media.ic_notifications'), '通知', '新邮件通知与安静时段', () => this.openSection('notifications'))
+          this.settingRow($r('app.media.ic_sync'), '同步', '后台同步与网络限制', () => this.openSection('sync'))
+          this.settingRow($r('app.media.ic_lock'), '隐私与安全', '远程图片与内容保护', () => this.openSection('privacy'))
 
           Text('其他').width('100%').fontSize(13).fontWeight(FontWeight.Bold).fontColor(ThunderbirdTheme.primary)
             .padding({ left: 2, top: 26, bottom: 10 })
-          if (this.matches('帮助 账户连接 授权码')) {
-            this.settingRow($r('app.media.ic_help'), '帮助', '', () => this.openSection('help'))
-          }
-          if (this.matches('关于 版本 邮箱助手')) {
-            this.settingRow($r('app.media.ic_info'), '关于', 'HarmonyOS 原生邮件客户端', () => this.openSection('about'))
-          }
+          this.settingRow($r('app.media.ic_help'), '帮助', '', () => this.openSection('help'))
+          this.settingRow($r('app.media.ic_info'), '关于', 'HarmonyOS 原生邮件客户端', () => this.openSection('about'))
         }
         .width('100%').padding({ left: 16, right: 16, bottom: 28 })
       }.layoutWeight(1).width('100%').scrollBar(BarState.Off)

@@ -22,45 +22,57 @@ export class ProtocolSocket {
   }
 
   async connect(host: string, port: number, timeoutMs: number = 12000): Promise<void> {
-    this.connection = socket.constructTLSSocketInstance();
-    await this.connection.bind({ address: '0.0.0.0', family: 1, port: 0 });
-    this.attachTlsListeners(this.connection);
-    await this.connection.connect({
-      address: { address: host, family: this.addressFamily(host), port: port },
-      secureOptions: { protocols: [socket.Protocol.TLSv12, socket.Protocol.TLSv13] },
-      timeout: timeoutMs
-    });
+    try {
+      this.connection = socket.constructTLSSocketInstance();
+      await this.connection.bind({ address: '0.0.0.0', family: 1, port: 0 });
+      this.attachTlsListeners(this.connection);
+      await this.connection.connect({
+        address: { address: host, family: this.addressFamily(host), port: port },
+        secureOptions: { protocols: [socket.Protocol.TLSv12, socket.Protocol.TLSv13] },
+        timeout: timeoutMs
+      });
+    } catch (error) {
+      throw new Error(`TLS 连接失败：${error}`);
+    }
   }
 
   async connectPlain(host: string, port: number, timeoutMs: number = 12000): Promise<void> {
-    this.plainConnection = socket.constructTCPSocketInstance();
-    await this.plainConnection.bind({ address: '0.0.0.0', family: 1, port: 0 });
-    this.attachTcpListeners(this.plainConnection);
-    await this.plainConnection.connect({
-      address: { address: host, family: this.addressFamily(host), port: port }, timeout: timeoutMs
-    });
+    try {
+      this.plainConnection = socket.constructTCPSocketInstance();
+      await this.plainConnection.bind({ address: '0.0.0.0', family: 1, port: 0 });
+      this.attachTcpListeners(this.plainConnection);
+      await this.plainConnection.connect({
+        address: { address: host, family: this.addressFamily(host), port: port }, timeout: timeoutMs
+      });
+    } catch (error) {
+      throw new Error(`TCP 连接失败：${error}`);
+    }
   }
 
   async upgradeToTls(host: string, port: number, timeoutMs: number = 12000): Promise<void> {
     if (!this.plainConnection) {
       throw new Error('STARTTLS 基础连接尚未建立');
     }
-    this.plainConnection.off('message');
-    this.plainConnection.off('error');
-    this.connection = socket.constructTLSSocketInstance(this.plainConnection);
-    this.attachTlsListeners(this.connection);
-    await this.connection.connect({
-      address: { address: host, family: this.addressFamily(host), port: port },
-      secureOptions: { protocols: [socket.Protocol.TLSv12, socket.Protocol.TLSv13] },
-      timeout: timeoutMs
-    });
-    this.plainConnection = undefined;
-    this.buffer = '';
+    try {
+      this.plainConnection.off('message');
+      this.plainConnection.off('error');
+      this.connection = socket.constructTLSSocketInstance(this.plainConnection);
+      this.attachTlsListeners(this.connection);
+      await this.connection.connect({
+        address: { address: host, family: this.addressFamily(host), port: port },
+        secureOptions: { protocols: [socket.Protocol.TLSv12, socket.Protocol.TLSv13] },
+        timeout: timeoutMs
+      });
+      this.plainConnection = undefined;
+      this.buffer = '';
+    } catch (error) {
+      throw new Error(`STARTTLS 升级失败：${error}`);
+    }
   }
 
   private attachTlsListeners(connection: socket.TLSSocket): void {
     connection.on('message', (messageInfo: socket.SocketMessageInfo) => {
-      this.buffer += this.decoder.decode(new Uint8Array(messageInfo.message));
+      this.buffer += this.decoder.decodeToString(new Uint8Array(messageInfo.message));
       this.resolveIfReady();
     });
     connection.on('error', (error: Error) => {
@@ -73,7 +85,7 @@ export class ProtocolSocket {
 
   private attachTcpListeners(connection: socket.TCPSocket): void {
     connection.on('message', (messageInfo: socket.SocketMessageInfo) => {
-      this.buffer += this.decoder.decode(new Uint8Array(messageInfo.message));
+      this.buffer += this.decoder.decodeToString(new Uint8Array(messageInfo.message));
       this.resolveIfReady();
     });
     connection.on('error', (error: Error) => {
@@ -129,10 +141,14 @@ export class ProtocolSocket {
     }
     this.buffer = '';
     const responsePromise: Promise<string> = this.waitFor(predicate, timeoutMs);
-    if (this.connection) {
-      await this.connection.send(data);
-    } else if (this.plainConnection) {
-      await this.plainConnection.send({ data: data, encoding: 'UTF-8' });
+    try {
+      if (this.connection) {
+        await this.connection.send(data);
+      } else if (this.plainConnection) {
+        await this.plainConnection.send({ data: data, encoding: 'UTF-8' });
+      }
+    } catch (error) {
+      throw new Error(`发送邮件协议数据失败：${error}`);
     }
     return responsePromise;
   }
@@ -141,10 +157,14 @@ export class ProtocolSocket {
     if (!this.connection && !this.plainConnection) {
       throw new Error('邮件服务器连接尚未建立');
     }
-    if (this.connection) {
-      await this.connection.send(data);
-    } else if (this.plainConnection) {
-      await this.plainConnection.send({ data: data, encoding: 'UTF-8' });
+    try {
+      if (this.connection) {
+        await this.connection.send(data);
+      } else if (this.plainConnection) {
+        await this.plainConnection.send({ data: data, encoding: 'UTF-8' });
+      }
+    } catch (error) {
+      throw new Error(`发送邮件协议数据失败：${error}`);
     }
   }
 

@@ -6,45 +6,50 @@ const ENTRY_ABILITY: string = 'EntryAbility';
 
 export class MailNotificationService {
   async requestPermission(context: common.UIAbilityContext): Promise<boolean> {
-    if (await notificationManager.isNotificationEnabled()) {
-      return true;
-    }
     try {
+      if (await notificationManager.isNotificationEnabled()) {
+        return true;
+      }
       await notificationManager.requestEnableNotification(context);
+      return await notificationManager.isNotificationEnabled();
     } catch (_error) {
+      return false;
     }
-    return notificationManager.isNotificationEnabled();
   }
 
   async notifyNewMail(count: number): Promise<boolean> {
-    if (count <= 0 || !await notificationManager.isNotificationEnabled()) {
+    try {
+      if (count <= 0 || !await notificationManager.isNotificationEnabled()) {
+        return false;
+      }
+      const launchAgent: WantAgent = await wantAgent.getWantAgent({
+        wants: [{
+          bundleName: BUNDLE_NAME,
+          abilityName: ENTRY_ABILITY,
+          parameters: { notificationSource: 'new_mail' }
+        }],
+        actionType: wantAgent.OperationType.START_ABILITY,
+        requestCode: 1001,
+        actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
+      });
+      const request: notificationManager.NotificationRequest = {
+        id: 1001,
+        notificationSlotType: notificationManager.SlotType.SOCIAL_COMMUNICATION,
+        wantAgent: launchAgent,
+        content: {
+          notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
+          normal: {
+            title: '邮箱助手',
+            text: `收到 ${count} 封新邮件`
+          }
+        }
+      };
+      await notificationManager.publish(request);
+      await notificationManager.setBadgeNumber(count);
+      return true;
+    } catch (_error) {
       return false;
     }
-    const launchAgent: WantAgent = await wantAgent.getWantAgent({
-      wants: [{
-        bundleName: BUNDLE_NAME,
-        abilityName: ENTRY_ABILITY,
-        parameters: { notificationSource: 'new_mail' }
-      }],
-      actionType: wantAgent.OperationType.START_ABILITY,
-      requestCode: 1001,
-      actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
-    });
-    const request: notificationManager.NotificationRequest = {
-      id: 1001,
-      notificationSlotType: notificationManager.SlotType.SOCIAL_COMMUNICATION,
-      wantAgent: launchAgent,
-      content: {
-        notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
-        normal: {
-          title: '邮箱助手',
-          text: `收到 ${count} 封新邮件`
-        }
-      }
-    };
-    await notificationManager.publish(request);
-    await notificationManager.setBadgeNumber(count);
-    return true;
   }
 
   async clearMailIndicator(): Promise<void> {

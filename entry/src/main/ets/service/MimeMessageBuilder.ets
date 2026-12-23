@@ -82,7 +82,7 @@ export class MimeMessageBuilder {
   }
 
   private addresses(value: string): string[] {
-    return value.split(/[;,]/).map((item: string) => this.headerSafe(item.trim()))
+    return value.split(/[;,，；\r\n]+/).map((item: string) => this.headerSafe(item.trim()))
       .filter((item: string) => item.length > 0);
   }
 
@@ -116,8 +116,9 @@ export class MimeMessageBuilder {
   }
 
   private attachmentPart(boundary: string, attachment: MailAttachment): string {
-    const file: fileIo.File = fileIo.openSync(attachment.uri, fileIo.OpenMode.READ_ONLY);
+    let file: fileIo.File | undefined = undefined;
     try {
+      file = fileIo.openSync(attachment.uri, fileIo.OpenMode.READ_ONLY);
       const stat: fileIo.Stat = fileIo.statSync(file.fd);
       if (stat.size > 20 * 1024 * 1024) {
         throw new Error(`附件 ${attachment.name} 超过 20 MB`);
@@ -131,8 +132,13 @@ export class MimeMessageBuilder {
       return `--${boundary}\r\nContent-Type: ${mimeType}; name="${fileName}"\r\n` +
         `Content-Disposition: attachment; filename="${fileName}"\r\n` +
         `Content-Transfer-Encoding: base64\r\n\r\n${encoded}\r\n`;
+    } catch (error) {
+      throw new Error(`读取附件 ${attachment.name} 失败：${error}`);
     } finally {
-      fileIo.closeSync(file);
+      try {
+        if (file) fileIo.closeSync(file);
+      } catch (_closeError) {
+      }
     }
   }
 }

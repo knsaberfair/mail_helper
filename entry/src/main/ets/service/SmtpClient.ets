@@ -96,7 +96,7 @@ export class SmtpClient {
   }
 
   private allRecipients(draft: DraftMessage): string[] {
-    const values: string[] = `${draft.to},${draft.cc},${draft.bcc}`.split(/[;,]/)
+    const values: string[] = `${draft.to},${draft.cc},${draft.bcc}`.split(/[;,，；\r\n]+/)
       .map((value: string) => this.mailbox(value)).filter((value: string) => value.length > 0);
     const unique: string[] = [];
     for (let index: number = 0; index < values.length; index++) {

@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mail-helper-push-server"
+version = "0.1.0"
+description = "Realtime Gmail and Outlook notification service for Mail Helper"
+requires-python = ">=3.12"
+dependencies = [
+  "aioimaplib>=2.0.1,<3",
+  "alembic>=1.13,<2",
+  "asyncmy>=0.2.9,<1",
+  "cryptography>=43,<46",
+  "email-validator>=2.2,<3",
+  "fastapi>=0.115,<1",
+  "httpx>=0.27,<1",
+  "pydantic-settings>=2.5,<3",
+  "python-multipart>=0.0.12,<1",
+  "sqlalchemy[asyncio]>=2.0.35,<3",
+  "uvicorn[standard]>=0.30,<1"
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3,<9",
+  "pytest-asyncio>=0.24,<1"
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
+
+[tool.setuptools]
+packages = ["app"]

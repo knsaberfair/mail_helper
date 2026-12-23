@@ -24,7 +24,10 @@ export default class MailSyncWorkSchedulerExtensionAbility extends WorkScheduler
       const syncService: MailAccountSyncService = new MailAccountSyncService(repository);
       let newMailCount: number = 0;
       for (let index: number = 0; index < accounts.length; index++) {
-        newMailCount += (await syncService.synchronize(accounts[index])).receivedCount;
+        const receivedCount: number = (await syncService.synchronize(accounts[index])).receivedCount;
+        if (!await syncService.isRealtimePushManaged(accounts[index])) {
+          newMailCount += receivedCount;
+        }
       }
       await repository.setSetting('background_last_run', `${Date.now()}`);
       const notificationsEnabled: boolean =

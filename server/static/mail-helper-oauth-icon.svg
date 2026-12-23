@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="background" x1="120" y1="80" x2="900" y2="940" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0B4FC4"/>
+      <stop offset="0.55" stop-color="#1976E8"/>
+      <stop offset="1" stop-color="#43B7F5"/>
+    </linearGradient>
+    <linearGradient id="wing" x1="214" y1="395" x2="458" y2="708" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9BE7FF"/>
+      <stop offset="1" stop-color="#3BC6F2"/>
+    </linearGradient>
+    <filter id="shadow" x="120" y="180" width="820" height="700" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="26" stdDeviation="28" flood-color="#073D91" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+  <rect x="42" y="42" width="940" height="940" rx="218" fill="url(#background)"/>
+  <circle cx="790" cy="249" r="62" fill="#6FE3FF" opacity="0.92"/>
+  <g filter="url(#shadow)">
+    <path d="M259 345C259 304 292 271 333 271H742C783 271 816 304 816 345V693C816 734 783 767 742 767H333C292 767 259 734 259 693V345Z" fill="#FFFFFF"/>
+    <path d="M292 329L514 518C530 532 554 532 570 518L783 329" fill="none" stroke="#0D5CCF" stroke-width="43" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M288 716L454 552" fill="none" stroke="#DCEEFF" stroke-width="38" stroke-linecap="round"/>
+    <path d="M787 716L622 552" fill="none" stroke="#DCEEFF" stroke-width="38" stroke-linecap="round"/>
+  </g>
+  <path d="M176 402C241 393 303 405 357 437C296 449 244 476 199 520C259 509 319 519 374 551C298 570 235 610 184 671C168 593 165 503 176 402Z" fill="url(#wing)"/>
+  <path d="M184 671C247 608 312 569 379 551" fill="none" stroke="#FFFFFF" stroke-width="18" stroke-linecap="round" opacity="0.78"/>
+</svg>

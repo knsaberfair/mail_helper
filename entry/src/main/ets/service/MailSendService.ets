@@ -1,8 +1,9 @@
 import { LocalMailRepository } from '../data/LocalMailRepository';
-import { DraftMessage, EmailAccount } from '../model/MailModels';
+import { DraftMessage, EmailAccount, EmailProviderType } from '../model/MailModels';
 import { AccountServerSettings, AuthenticationMethod } from '../model/MailServerModels';
 import { OAuthResolvedCredential, OAuthService } from './OAuthService';
 import { SmtpClient } from './SmtpClient';
+import { gmailBackendAccountId, GmailRelayClient } from './GmailRelayClient';
 
 export class MailSendService {
   private repository: LocalMailRepository;
@@ -26,6 +27,11 @@ export class MailSendService {
     let credential: string = await this.repository.readAccountCredential(account.id);
     if (credential.length === 0) {
       throw new Error('没有可用的邮箱授权凭据，请重新添加账户');
+    }
+    if (account.provider === EmailProviderType.GMAIL) {
+      await new GmailRelayClient(this.repository).sendMail(gmailBackendAccountId(credential), account, draft);
+      await this.repository.recordSent(draft);
+      return;
     }
     if (settings.outgoing.authentication === AuthenticationMethod.OAUTH2) {
       const resolved: OAuthResolvedCredential = await this.oauthService.resolveAccessToken(

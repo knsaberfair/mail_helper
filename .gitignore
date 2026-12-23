@@ -10,4 +10,10 @@ oh_modules/
 **/oh_modules/
 *.hap
 *.hsp
-entry/src/main/ets/config/oauth-clients.json
+entry/src/main/resources/rawfile/agconnect-services.json
+server/.env
+server/secrets/*.json
+!server/secrets/.gitkeep
+server/.venv/
+server/.pytest_cache/
+server/**/__pycache__/

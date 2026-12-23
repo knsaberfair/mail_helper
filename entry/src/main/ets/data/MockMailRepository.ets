@@ -1,5 +1,5 @@
 import { CredentialVault, MemoryCredentialVault } from '../security/CredentialVault';
-import { DraftMessage, EmailAccount, EmailProviderType, MailAddress, MailAttachment, MailFolder,
+import { DraftMessage, EmailAccount, MailAddress, MailAttachment, MailFolder,
   MailMessage } from '../model/MailModels';
 import { MailRepository } from './MailRepository';
 
@@ -12,62 +12,10 @@ export class MockMailRepository implements MailRepository {
   private settings: Map<string, string> = new Map<string, string>();
 
   private constructor() {
-    this.seed();
   }
 
   static shared(): MockMailRepository {
     return MockMailRepository.instance;
-  }
-
-  private seed(): void {
-    const qq: EmailAccount = new EmailAccount('account_qq', 'hello@qq.com', '工作邮箱',
-      EmailProviderType.QQ, '#2878FF', '', 3);
-    const gmail: EmailAccount = new EmailAccount('account_gmail', 'hello@gmail.com', '个人邮箱',
-      EmailProviderType.GMAIL, '#94A3B8', '', 0, false);
-    const netease: EmailAccount = new EmailAccount('account_163', 'work_account@163.com', '163 邮箱',
-      EmailProviderType.NETEASE_163, '#24A6A1', '', 0);
-    const outlook: EmailAccount = new EmailAccount('account_outlook', 'business@outlook.com', 'Outlook',
-      EmailProviderType.OUTLOOK, '#5367F8', '', 45);
-    this.accounts = [qq, netease, gmail, outlook];
-
-    this.messages = [
-      new MailMessage('mail_1', qq.id, MailFolder.INBOX,
-        new MailAddress('HarmonyOS 团队', 'developer@harmonyos.com'),
-        [new MailAddress('我', qq.email)],
-        'NEXT 版本更新说明与开发指南',
-        '您好，全新的 HarmonyOS NEXT 开发者预览版已经发布。本次更新带来了全新的原生 UI 框架。',
-        '团队成员大家好，\n\n随着第四季度的深入，我们的核心产品线即将迎来关键里程碑。为了确保按时交付并保证质量，我计划在下周二下午召开一次全面的进度评审会议。\n\n本次会议的主要议题包括：\n1. 各模块当前开发进度与目标核对。\n2. 识别并解决可能存在的研发阻塞点。\n3. 根据最新市场反馈调整后续资源。\n\n请大家在会前仔细阅读附件中的季度报告草案和进度追踪表。\n\n祝好，\nHarmonyOS 团队',
-        '09:41', false, true, true),
-      new MailMessage('mail_2', netease.id, MailFolder.INBOX,
-        new MailAddress('财务部 - 张伟', 'finance@company.com'),
-        [new MailAddress('我', netease.email)],
-        '2023年第四季度报销审批进度通知',
-        '您的Q4季度差旅报销申请已通过最终审批，预计款项将在3个工作日内到账。',
-        '您的Q4季度差旅报销申请已通过最终审批，预计款项将在3个工作日内打入您的工资卡账户，请注意查收。',
-        '08:15', true, false, false),
-      new MailMessage('mail_3', outlook.id, MailFolder.INBOX,
-        new MailAddress('设计系统周报', 'design@example.com'),
-        [new MailAddress('我', outlook.email)],
-        '【第42期】全新组件库资产已上线',
-        '本周我们完成了 24 个核心组件的视觉规范升级，并引入了全新的微动效体系。',
-        '本周我们完成了 24 个核心组件的视觉规范升级。重点优化了深色模式下的对比度问题，并引入了全新的微动效体系。',
-        '昨天 16:30', false, false, false),
-      new MailMessage('mail_4', gmail.id, MailFolder.INBOX,
-        new MailAddress('Mozilla 社区', 'community@mozilla.org'),
-        [new MailAddress('我', gmail.email)],
-        '欢迎加入开放互联网社区',
-        '感谢你关注开放互联网。本期社区通讯包含隐私、安全和开源项目的最新动态。',
-        '感谢你关注开放互联网。\n\n本期社区通讯包含隐私、安全和开源项目的最新动态，也欢迎参与社区活动。',
-        '周一', true, true, false),
-      new MailMessage('mail_5', qq.id, MailFolder.SENT,
-        new MailAddress('我', qq.email), [new MailAddress('产品团队', 'product@example.com')],
-        'Re: NEXT 版本发布计划', '已收到，发布前我会完成最终检查。',
-        '已收到，发布前我会完成最终检查。', '周日', true, false, false),
-      new MailMessage('mail_6', netease.id, MailFolder.DRAFTS,
-        new MailAddress('我', netease.email), [new MailAddress('', 'finance@company.com')],
-        '报销材料补充说明', '附件中的发票信息已经重新整理。',
-        '附件中的发票信息已经重新整理。', '周六', true, false, true)
-    ];
   }
 
   async listAccounts(): Promise<EmailAccount[]> {

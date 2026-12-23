@@ -1,10 +1,8 @@
 {
   "gmail": {
-    "clientId": "your-google-oauth-client-id",
-    "clientSecret": "your-google-oauth-client-secret"
+    "clientId": "your-google-public-oauth-client-id"
   },
   "outlook": {
-    "clientId": "your-microsoft-oauth-client-id",
-    "clientSecret": ""
+    "clientId": "your-microsoft-public-oauth-client-id"
   }
 }

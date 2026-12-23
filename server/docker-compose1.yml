@@ -1,0 +1,38 @@
+services:
+
+  migrate:
+    build: .
+    env_file: .env
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+
+  api:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      HUAWEI_PUSH_SERVICE_ACCOUNT_PATH: /run/secrets/huawei-push/service-account.json
+    volumes:
+      - ./secrets:/run/secrets/huawei-push:ro
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "9999", "--proxy-headers"]
+    ports:
+      - "9999:9999"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      HUAWEI_PUSH_SERVICE_ACCOUNT_PATH: /run/secrets/huawei-push/service-account.json
+    volumes:
+      - ./secrets:/run/secrets/huawei-push:ro
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  mysql-data:

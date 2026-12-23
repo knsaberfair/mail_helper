@@ -1,6 +1,20 @@
 {
   "app": {
-    "signingConfigs": [],
+    "signingConfigs": [
+      {
+        "name": "default",
+        "type": "HarmonyOS",
+        "material": {
+          "certpath": "/Users/admin/.ohos/config/default_mail_helper_PQ4fZSu7PSWCKIWnBYBgbd7L-rPPOFFpZyqwgpEwLCY=.cer",
+          "keyAlias": "debugKey",
+          "keyPassword": "0000001A8818219BEEC97AB60AA03CBC80D626D07A043425CF7C848DDB5D3CC4BDA1FDEF3B1125D245D7",
+          "profile": "/Users/admin/.ohos/config/default_mail_helper_PQ4fZSu7PSWCKIWnBYBgbd7L-rPPOFFpZyqwgpEwLCY=.p7b",
+          "signAlg": "SHA256withECDSA",
+          "storeFile": "/Users/admin/.ohos/config/default_mail_helper_PQ4fZSu7PSWCKIWnBYBgbd7L-rPPOFFpZyqwgpEwLCY=.p12",
+          "storePassword": "0000001AFFF0E905DFF58ADA092A96BB9854ADBBA0BEDE8F828437AE75D63FB519678A22C0497BD9E9BF"
+        }
+      }
+    ],
     "products": [
       {
         "name": "default",
@@ -11,8 +25,12 @@
       }
     ],
     "buildModeSet": [
-      { "name": "debug" },
-      { "name": "release" }
+      {
+        "name": "debug"
+      },
+      {
+        "name": "release"
+      }
     ]
   },
   "modules": [
@@ -22,7 +40,9 @@
       "targets": [
         {
           "name": "default",
-          "applyToProducts": ["default"]
+          "applyToProducts": [
+            "default"
+          ]
         }
       ]
     }

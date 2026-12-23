@@ -5,6 +5,8 @@ import { AccountSyncResult, MailAccountSyncService } from '../service/MailAccoun
 import { MailNotificationService } from '../service/MailNotificationService';
 import { connection } from '@kit.NetworkKit';
 import { common } from '@kit.AbilityKit';
+import { DeepLinkBroker, IncomingMailListener, PushNavigationTarget } from '../service/DeepLinkBroker';
+import { BackendApi } from '../service/BackendApi';
 
 @Entry
 @Component
@@ -16,6 +18,11 @@ struct Index {
   private autoSyncTimer: number = -1;
   private lastAutomaticSyncAt: number = 0;
   private notificationPermissionChecked: boolean = false;
+  private pendingIncomingAccountIds: string[] = [];
+  private incomingSyncTimer: number = -1;
+  private incomingMailListener: IncomingMailListener = (target: PushNavigationTarget): void => {
+    this.handleIncomingMail(target);
+  };
   @State private accounts: EmailAccount[] = [];
   @State private messages: MailMessage[] = [];
   @State private selectedAccountId: string = 'all';
@@ -23,10 +30,12 @@ struct Index {
   @State private selectedFolderTitle: string = '统一收件箱';
   @State private starredOnly: boolean = false;
   @State private searchText: string = '';
+  @State private quickFilter: string = 'all';
   @State private showSearch: boolean = false;
   @State private drawerOpen: boolean = false;
   @State private showAccountSelector: boolean = false;
   @State private isRefreshing: boolean = false;
+  @State private isPullRefreshing: boolean = false;
   @State private selectedIds: string[] = [];
   @State private pendingStarIds: string[] = [];
   @State private isOpeningComposer: boolean = false;
@@ -40,6 +49,7 @@ struct Index {
   @State private isLoadingOlder: boolean = false;
   @State private hasMoreHistory: boolean = true;
   @State private syncStatusText: string = '';
+  @State private emptyStatePulseScale: number = 1;
   @State private inboxUnreadCount: number = 0;
   @State private starredCount: number = 0;
   @State private draftsCount: number = 0;
@@ -50,11 +60,93 @@ struct Index {
 
   onPageShow(): void {
     this.notificationService.clearMailIndicator();
-    this.resumeMailbox();
+    DeepLinkBroker.subscribeIncomingMail(this.incomingMailListener);
+    this.startEmptyStateAnimation();
+    this.handlePageShow();
+  }
+
+  private startEmptyStateAnimation(): void {
+    this.emptyStatePulseScale = 1;
+    this.getUIContext().animateTo({
+      duration: 1400,
+      curve: Curve.EaseInOut,
+      iterations: -1,
+      playMode: PlayMode.Alternate
+    }, () => {
+      this.emptyStatePulseScale = 1.08;
+    });
   }
 
   onPageHide(): void {
+    DeepLinkBroker.unsubscribeIncomingMail(this.incomingMailListener);
+    if (this.incomingSyncTimer >= 0) {
+      clearTimeout(this.incomingSyncTimer);
+      this.incomingSyncTimer = -1;
+    }
+    this.pendingIncomingAccountIds = [];
     this.stopForegroundSync();
+  }
+
+  private handleIncomingMail(target: PushNavigationTarget): void {
+    const isCurrentInbox: boolean = this.selectedFolder === MailFolder.INBOX && !this.starredOnly &&
+      (this.selectedAccountId === 'all' || this.selectedAccountId === target.accountId);
+    if (!isCurrentInbox) return;
+    if (!this.pendingIncomingAccountIds.includes(target.accountId)) {
+      this.pendingIncomingAccountIds.push(target.accountId);
+    }
+    this.scheduleIncomingMailSync();
+  }
+
+  private scheduleIncomingMailSync(delayMs: number = 250): void {
+    if (this.incomingSyncTimer >= 0) return;
+    this.incomingSyncTimer = setTimeout(() => {
+      this.incomingSyncTimer = -1;
+      this.synchronizeIncomingAccounts();
+    }, delayMs);
+  }
+
+  private async synchronizeIncomingAccounts(): Promise<void> {
+    if (this.pendingIncomingAccountIds.length === 0) return;
+    if (this.isSyncing) {
+      this.scheduleIncomingMailSync(1000);
+      return;
+    }
+    const accountIds: string[] = this.pendingIncomingAccountIds.slice();
+    this.pendingIncomingAccountIds = [];
+    this.isSyncing = true;
+    try {
+      for (let index: number = 0; index < accountIds.length; index++) {
+        const account: EmailAccount | undefined = this.accounts.find(
+          (item: EmailAccount) => item.id === accountIds[index] && item.syncEnabled);
+        if (account) await this.syncService.synchronize(account, () => this.refreshMailboxState());
+      }
+      await this.refreshMailboxState();
+      this.lastAutomaticSyncAt = Date.now();
+    } finally {
+      this.isSyncing = false;
+      if (this.pendingIncomingAccountIds.length > 0) this.scheduleIncomingMailSync();
+    }
+  }
+
+  private async handlePageShow(): Promise<void> {
+    await this.resumeMailbox();
+    await this.openPendingPushTarget();
+  }
+
+  private async openPendingPushTarget(): Promise<void> {
+    const target: PushNavigationTarget | undefined = DeepLinkBroker.consumePushTarget();
+    if (!target) return;
+    const account: EmailAccount | undefined = this.accounts.find(
+      (item: EmailAccount) => item.id === target.accountId);
+    if (!account) return;
+    this.selectedAccountId = account.id;
+    this.selectedFolder = MailFolder.INBOX;
+    this.selectedFolderTitle = '收件箱';
+    await this.syncService.synchronize(account, () => this.refreshMailboxState());
+    await this.refreshMailboxState();
+    const message: MailMessage | undefined =
+      await this.repository.getMessage(`imap_${account.id}_${target.uid}`);
+    if (message) await this.openMessage(message);
   }
 
   private async resumeMailbox(): Promise<void> {
@@ -79,6 +171,7 @@ struct Index {
     const granted: boolean = await this.notificationService.requestPermission(context);
     if (!granted) {
       await this.repository.setSetting('notifications_enabled', 'false');
+      await new BackendApi(this.repository).updateNotificationPreferences(false, false).catch(() => {});
       this.showToast('系统通知权限未开启，可在设置中重新启用新邮件通知');
     }
   }
@@ -99,8 +192,18 @@ struct Index {
 
   private async runAutomaticSync(): Promise<void> {
     const now: number = Date.now();
-    if (this.isSyncing || now - this.lastAutomaticSyncAt < 15 * 1000) {
-      return;
+    if (this.isSyncing) return;
+    if (now - this.lastAutomaticSyncAt < 15 * 1000) {
+      let firstSyncNeeded: boolean = false;
+      for (let index: number = 0; index < this.accounts.length; index++) {
+        const account: EmailAccount = this.accounts[index];
+        if (account.syncEnabled && (this.selectedAccountId === 'all' || this.selectedAccountId === account.id) &&
+          await this.syncService.needsInitialSync(account)) {
+          firstSyncNeeded = true;
+          break;
+        }
+      }
+      if (!firstSyncNeeded || this.isSyncing) return;
     }
     this.lastAutomaticSyncAt = now;
     await this.syncAccounts(false);
@@ -166,11 +269,31 @@ struct Index {
 
   private visibleMessages(): MailMessage[] {
     const keyword: string = this.searchText.trim().toLowerCase();
-    return this.messages.filter((message: MailMessage) => keyword.length === 0 ||
-      message.sender.name.toLowerCase().includes(keyword) ||
-      message.sender.address.toLowerCase().includes(keyword) ||
-      message.subject.toLowerCase().includes(keyword) ||
-      message.preview.toLowerCase().includes(keyword));
+    return this.messages.filter((message: MailMessage) => {
+      const matchesKeyword: boolean = keyword.length === 0 ||
+        message.sender.name.toLowerCase().includes(keyword) ||
+        message.sender.address.toLowerCase().includes(keyword) ||
+        message.subject.toLowerCase().includes(keyword) ||
+        message.preview.toLowerCase().includes(keyword);
+      const matchesFilter: boolean = this.quickFilter === 'all' ||
+        (this.quickFilter === 'unread' && !message.isRead) ||
+        (this.quickFilter === 'starred' && message.isStarred) ||
+        (this.quickFilter === 'attachment' && message.hasAttachments);
+      return matchesKeyword && matchesFilter;
+    });
+  }
+
+  private historyPaginationEnabled(): boolean {
+    return !this.starredOnly && this.quickFilter === 'all' && this.searchText.trim().length === 0;
+  }
+
+  private mailboxSubtitle(): string {
+    const visible: MailMessage[] = this.visibleMessages();
+    const unread: number = visible.filter((message: MailMessage) => !message.isRead).length;
+    if (this.searchText.length > 0 || this.quickFilter !== 'all') {
+      return `${visible.length} 封结果 · ${unread} 封未读`;
+    }
+    return `${this.currentAccountTitle()} · ${visible.length} 封邮件`;
   }
 
   private listTime(receivedAt: string): string {
@@ -205,6 +328,7 @@ struct Index {
     this.starredOnly = starredOnly;
     this.drawerOpen = false;
     this.selectedIds = [];
+    this.quickFilter = 'all';
     this.hasMoreHistory = true;
     this.loadMessages();
   }
@@ -212,9 +336,12 @@ struct Index {
   private selectAccount(accountId: string): void {
     this.selectedAccountId = accountId;
     this.showAccountSelector = false;
+    this.drawerOpen = false;
     this.selectedFolderTitle = accountId === 'all' ? '统一收件箱' : '收件箱';
     this.selectedFolder = MailFolder.INBOX;
     this.starredOnly = false;
+    this.selectedIds = [];
+    this.quickFilter = 'all';
     this.hasMoreHistory = true;
     this.loadMessages();
   }
@@ -301,6 +428,7 @@ struct Index {
       return;
     }
     this.isSyncing = true;
+    let finalStatusText: string = '';
     if (showFeedback) {
       this.syncStatusText = '正在连接邮件服务器';
     }
@@ -311,12 +439,14 @@ struct Index {
           const handle: connection.NetHandle = await connection.getDefaultNet();
           const capabilities: connection.NetCapabilities = await connection.getNetCapabilities(handle);
           if (!capabilities.bearerTypes.includes(connection.NetBearType.BEARER_WIFI)) {
+            finalStatusText = '当前不是 Wi-Fi 网络，同步已暂停';
             if (showFeedback) {
               this.showToast('当前不是 Wi-Fi 网络，已暂停同步');
             }
             return;
           }
         } catch (_error) {
+          finalStatusText = '无法确认网络，同步已暂停';
           if (showFeedback) {
             this.showToast('无法确认当前网络，已暂停仅 Wi-Fi 同步');
           }
@@ -326,6 +456,7 @@ struct Index {
       const targets: EmailAccount[] = this.accounts.filter((account: EmailAccount) =>
         account.syncEnabled && (this.selectedAccountId === 'all' || account.id === this.selectedAccountId));
       if (targets.length === 0) {
+        finalStatusText = '没有启用同步的账户';
         if (showFeedback) {
           this.showToast('没有启用同步的账户');
         }
@@ -333,15 +464,20 @@ struct Index {
       }
       let successCount: number = 0;
       let mailCount: number = 0;
+      let notificationCount: number = 0;
       const failures: string[] = [];
       for (let index: number = 0; index < targets.length; index++) {
         if (showFeedback) {
           this.syncStatusText = `正在同步 ${targets[index].displayName}`;
         }
-        const result: AccountSyncResult = await this.syncService.synchronize(targets[index]);
+        const result: AccountSyncResult = await this.syncService.synchronize(targets[index],
+          () => this.refreshMailboxState());
         if (result.errorMessage.length === 0) {
           successCount++;
           mailCount += result.receivedCount;
+          if (!await this.syncService.isRealtimePushManaged(targets[index])) {
+            notificationCount += result.receivedCount;
+          }
         } else {
           failures.push(`${result.accountName}：${result.errorMessage}`);
         }
@@ -353,9 +489,9 @@ struct Index {
         (await this.repository.getSetting('notifications_quiet_hours', 'false')) === 'true';
       const currentHour: number = new Date().getHours();
       const inQuietHours: boolean = quietHours && (currentHour >= 22 || currentHour < 8);
-      if (notificationsEnabled && !inQuietHours && mailCount > 0) {
+      if (notificationsEnabled && !inQuietHours && notificationCount > 0) {
         try {
-          const notificationPublished: boolean = await this.notificationService.notifyNewMail(mailCount);
+          const notificationPublished: boolean = await this.notificationService.notifyNewMail(notificationCount);
           if (!notificationPublished) {
             await this.repository.setSetting('last_notification_error', '系统通知权限未开启');
           } else {
@@ -373,21 +509,43 @@ struct Index {
       }
       if (showFeedback) {
         if (failures.length === 0) {
+          finalStatusText = `同步完成 · 更新 ${mailCount} 封邮件`;
           this.showToast(`同步完成，共更新 ${mailCount} 封邮件`);
         } else if (successCount > 0) {
+          finalStatusText = `部分同步失败 · ${failures[0]}`;
           this.showToast(`已同步 ${successCount} 个账户；${failures[0]}`);
         } else {
+          finalStatusText = `同步失败 · ${failures[0]}`;
           this.showToast(failures[0]);
         }
+      } else if (failures.length > 0) {
+        finalStatusText = `后台同步失败 · ${failures[0]}`;
+      } else if (mailCount > 0) {
+        finalStatusText = `收到 ${mailCount} 封新邮件`;
+      } else {
+        finalStatusText = '后台同步完成';
       }
     } finally {
       this.isSyncing = false;
-      this.syncStatusText = '';
+      this.syncStatusText = finalStatusText;
+    }
+  }
+
+  private async refreshByPull(): Promise<void> {
+    if (this.isSyncing) {
+      this.isPullRefreshing = false;
+      return;
+    }
+    this.isPullRefreshing = true;
+    try {
+      await this.syncAccounts(false);
+    } finally {
+      this.isPullRefreshing = false;
     }
   }
 
   private async loadOlderMessages(): Promise<void> {
-    if (this.isLoadingOlder || this.starredOnly || !this.hasMoreHistory) {
+    if (this.isLoadingOlder || !this.historyPaginationEnabled() || !this.hasMoreHistory) {
       return;
     }
     if (this.selectedFolder !== MailFolder.INBOX && this.selectedFolder !== MailFolder.SPAM &&
@@ -480,7 +638,7 @@ struct Index {
   private copyMessageWithStar(message: MailMessage, isStarred: boolean): MailMessage {
     return new MailMessage(message.id, message.accountId, message.folder, message.sender,
       message.recipients, message.subject, message.preview, message.plainBody, message.receivedAt,
-      message.isRead, isStarred, message.hasAttachments, message.htmlBody);
+      message.isRead, isStarred, message.hasAttachments, message.htmlBody, message.contentBlocks);
   }
 
   private messageRenderKey(message: MailMessage): string {
@@ -625,7 +783,20 @@ struct Index {
       Image(icon).width(23).height(23).objectFit(ImageFit.Contain)
     }
     .width(ThunderbirdTheme.touchTarget).height(ThunderbirdTheme.touchTarget)
-    .backgroundColor(Color.Transparent).borderRadius(ThunderbirdTheme.pillRadius).onClick(action)
+    .backgroundColor(ThunderbirdTheme.surfaceLowest).borderRadius(ThunderbirdTheme.pillRadius)
+    .border({ width: 1, color: ThunderbirdTheme.cardBorder }).onClick(action)
+  }
+
+  @Builder
+  private filterChip(label: string, value: string) {
+    Button(label)
+      .height(32).padding({ left: 16, right: 16 })
+      .fontSize(12).fontWeight(this.quickFilter === value ? FontWeight.Bold : FontWeight.Medium)
+      .fontColor(this.quickFilter === value ? ThunderbirdTheme.onPrimary : ThunderbirdTheme.onSurfaceVariant)
+      .backgroundColor(this.quickFilter === value ? ThunderbirdTheme.primary : ThunderbirdTheme.surfaceLowest)
+      .border({ width: 1, color: this.quickFilter === value ? ThunderbirdTheme.primary : ThunderbirdTheme.cardBorder })
+      .borderRadius(16)
+      .onClick(() => this.quickFilter = value)
   }
 
   @Builder
@@ -633,17 +804,22 @@ struct Index {
     Column() {
       Row() {
         this.roundIconButton($r('app.media.ic_menu'), () => this.openDrawer())
-        Text(this.selectedFolderTitle)
-          .layoutWeight(1).fontSize(20).fontWeight(FontWeight.Bold)
-          .fontColor(ThunderbirdTheme.onSurface).maxLines(1)
+        Column({ space: 2 }) {
+          Text(this.selectedFolderTitle)
+            .width('100%').fontSize(20).fontWeight(FontWeight.Bold)
+            .fontColor(ThunderbirdTheme.onSurface).maxLines(1)
+          Text(this.mailboxSubtitle())
+            .width('100%').fontSize(11).fontColor(ThunderbirdTheme.onSurfaceVariant).maxLines(1)
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start).padding({ left: 4 })
         this.roundIconButton($r('app.media.ic_search'), () => this.toggleSearch())
         Button() {
           Image($r('app.media.ic_more')).width(23).height(23).objectFit(ImageFit.Contain)
         }
-        .width(44).height(44).backgroundColor(Color.Transparent).borderRadius(22)
+        .width(44).height(44).backgroundColor(ThunderbirdTheme.surfaceLowest).borderRadius(22)
+        .border({ width: 1, color: ThunderbirdTheme.cardBorder })
         .bindMenu(this.listMoreMenuItems(), { placement: Placement.BottomRight, enableArrow: true })
       }
-      .width('100%').height(56).padding({ left: 6, right: 6 })
+      .width('100%').height(64).padding({ left: 10, right: 10 })
 
       if (this.showSearch) {
         Row() {
@@ -667,6 +843,15 @@ struct Index {
           .borderRadius(ThunderbirdTheme.pillRadius)
         }.width('100%').padding({ left: 16, right: 16, bottom: 10 })
       }
+
+      List({ space: 8 }) {
+        ListItem() { this.filterChip('全部', 'all') }
+        ListItem() { this.filterChip('未读', 'unread') }
+        ListItem() { this.filterChip('星标', 'starred') }
+        ListItem() { this.filterChip('含附件', 'attachment') }
+      }
+      .width('100%').height(42).padding({ left: 16, right: 16, bottom: 10 })
+      .listDirection(Axis.Horizontal).scrollBar(BarState.Off)
     }
     .width('100%').backgroundColor(ThunderbirdTheme.surface)
   }
@@ -693,14 +878,19 @@ struct Index {
   @Builder
   private avatar(message: MailMessage) {
     Stack() {
-      Circle().width(42).height(42)
+      Circle().width(40).height(40)
         .fill(this.accountById(message.accountId)?.color ?? ThunderbirdTheme.primary)
       if (this.selectedIds.includes(message.id)) {
-        Circle().width(42).height(42).fill(ThunderbirdTheme.primary)
+        Circle().width(40).height(40).fill(ThunderbirdTheme.primary)
         Image($r('app.media.ic_check')).width(22).height(22).objectFit(ImageFit.Contain)
       } else {
         Text(message.sender.name.substring(0, 1).toUpperCase())
           .fontSize(16).fontWeight(FontWeight.Bold).fontColor(ThunderbirdTheme.onPrimary)
+      }
+      if (!message.isRead && !this.selectedIds.includes(message.id)) {
+        Circle().width(10).height(10).fill(ThunderbirdTheme.primary)
+          .stroke(ThunderbirdTheme.surfaceLowest).strokeWidth(2)
+          .position({ x: 31, y: 31 })
       }
     }
     .width(44).height(44).onClick(() => this.toggleSelection(message.id))
@@ -708,15 +898,15 @@ struct Index {
 
   @Builder
   private messageItem(message: MailMessage) {
-    Row({ space: 9 }) {
-      if (!message.isRead) {
-        Rect().width(3).height(this.compactMode ? 40 : 54).radius(2).fill(ThunderbirdTheme.primary)
-      } else {
-        Row() {}.width(3).height(this.compactMode ? 40 : 54)
-      }
+    Row({ space: 10 }) {
+      Rect().width(3).height(this.compactMode ? 38 : 58).radius(2)
+        .fill(this.accountById(message.accountId)?.color ?? ThunderbirdTheme.primary)
       this.avatar(message)
       Column({ space: 3 }) {
         Row({ space: 6 }) {
+          if (!message.isRead) {
+            Circle().width(7).height(7).fill(ThunderbirdTheme.primary)
+          }
           Text(message.sender.name)
             .layoutWeight(1).fontSize(15)
             .fontWeight(message.isRead ? FontWeight.Regular : FontWeight.Bold)
@@ -738,7 +928,13 @@ struct Index {
               .layoutWeight(1).fontSize(13).fontColor(ThunderbirdTheme.onSurfaceVariant)
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             if (message.hasAttachments) {
-              Image($r('app.media.ic_attachment')).width(16).height(16).objectFit(ImageFit.Contain)
+              Row({ space: 3 }) {
+                Image($r('app.media.ic_attachment')).width(14).height(14).objectFit(ImageFit.Contain)
+                  .fillColor(ThunderbirdTheme.onSurfaceVariant)
+                Text('附件').fontSize(10).fontColor(ThunderbirdTheme.onSurfaceVariant)
+              }
+              .height(22).padding({ left: 7, right: 7 })
+              .backgroundColor(ThunderbirdTheme.surfaceLow).borderRadius(11)
             }
           }.width('100%')
         }
@@ -753,14 +949,15 @@ struct Index {
         .width(44).height(44).backgroundColor(Color.Transparent).borderRadius(22)
         .onClick(() => this.toggleStar(message))
     }
-    .width('100%').height(this.compactMode ? 68 : 86)
-    .padding({ left: 10, right: 8, top: this.compactMode ? 7 : 9, bottom: this.compactMode ? 7 : 9 })
+    .width('100%').height(this.compactMode ? 70 : 92)
+    .padding({ left: 10, right: 8, top: this.compactMode ? 8 : 10, bottom: this.compactMode ? 8 : 10 })
     .alignItems(VerticalAlign.Center)
     .backgroundColor(this.selectedIds.includes(message.id) ? ThunderbirdTheme.infoContainer :
       ThunderbirdTheme.surfaceLowest)
     .border({ width: 1, color: this.selectedIds.includes(message.id) ?
       ThunderbirdTheme.primary : ThunderbirdTheme.cardBorder })
     .borderRadius(ThunderbirdTheme.cardRadius)
+    .shadow({ radius: 8, color: ThunderbirdTheme.shadow, offsetY: 2 })
   }
 
   @Builder
@@ -905,70 +1102,106 @@ struct Index {
         } else {
           this.regularTopBar()
         }
-        if (this.visibleMessages().length === 0 && !this.isRefreshing) {
-          Column({ space: 12 }) {
-            Image($r('app.media.ic_mail')).width(48).height(48).objectFit(ImageFit.Contain)
-              .fillColor(ThunderbirdTheme.outline)
-            Text(this.searchText.length > 0 ? '没有找到邮件' : '这里还没有邮件')
-              .fontSize(17).fontWeight(FontWeight.Medium).fontColor(ThunderbirdTheme.onSurface)
-            Text('下拉同步或切换其他文件夹').fontSize(13).fontColor(ThunderbirdTheme.onSurfaceVariant)
-          }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
-        } else {
-          List({ space: 8 }) {
-            ForEach(this.visibleMessages(), (message: MailMessage) => {
-              ListItem() { this.messageItem(message) }
-                .swipeAction(this.swipeOptions(message))
-            }, (message: MailMessage) => this.messageRenderKey(message))
-            if (this.newestFirst) {
-              if (this.isLoadingOlder) {
-                ListItem() {
+        Refresh({ refreshing: $$this.isPullRefreshing }) {
+          if (this.visibleMessages().length === 0 && !this.isRefreshing) {
+            Column({ space: 14 }) {
+              Stack() {
+                Circle().width(80).height(80).fill(ThunderbirdTheme.primaryContainer)
+                Image($r('app.media.ic_mail')).width(38).height(38).objectFit(ImageFit.Contain)
+                  .fillColor(ThunderbirdTheme.primary)
+              }
+              .scale({ x: this.emptyStatePulseScale, y: this.emptyStatePulseScale })
+              Text(this.searchText.length > 0 ? '没有找到邮件' : '这里还没有邮件')
+                .fontSize(18).fontWeight(FontWeight.Bold).fontColor(ThunderbirdTheme.onSurface)
+              Text(this.searchText.length > 0 || this.quickFilter !== 'all' ?
+                '换个关键词或筛选条件试试' : '同步账户，或切换到其他文件夹')
+                .fontSize(13).fontColor(ThunderbirdTheme.onSurfaceVariant)
+              if (this.searchText.length === 0 && this.quickFilter === 'all') {
+                Button() {
                   Row({ space: 8 }) {
-                    LoadingProgress().width(18).height(18).color(ThunderbirdTheme.primary)
-                    Text('正在加载更早邮件').fontSize(13).fontColor(ThunderbirdTheme.onSurfaceVariant)
-                  }.width('100%').height(52).justifyContent(FlexAlign.Center)
+                    if (this.isSyncing) {
+                      LoadingProgress().width(20).height(20).color(ThunderbirdTheme.onPrimary)
+                    } else {
+                      Image($r('app.media.ic_sync')).width(19).height(19).objectFit(ImageFit.Contain)
+                        .fillColor(ThunderbirdTheme.onPrimary)
+                    }
+                    Text(this.isSyncing ? '正在同步' : '立即同步')
+                      .fontSize(14).fontWeight(FontWeight.Bold).fontColor(ThunderbirdTheme.onPrimary)
+                  }
                 }
-              } else if (!this.hasMoreHistory && !this.starredOnly) {
-                ListItem() {
-                  Text('没有更早的邮件了').width('100%').height(44).textAlign(TextAlign.Center)
-                    .fontSize(13).fontColor(ThunderbirdTheme.onSurfaceVariant)
+                  .width(152).height(44)
+                  .backgroundColor(ThunderbirdTheme.primary).borderRadius(20)
+                  .enabled(!this.isSyncing)
+                  .onClick(() => this.syncAccounts())
+              }
+            }
+            .width('100%').height('100%').justifyContent(FlexAlign.Center)
+            .padding({ left: 32, right: 32, bottom: 56 })
+          } else {
+            List({ space: 8 }) {
+              ForEach(this.visibleMessages(), (message: MailMessage) => {
+                ListItem() { this.messageItem(message) }
+                  .swipeAction(this.swipeOptions(message))
+              }, (message: MailMessage) => this.messageRenderKey(message))
+              if (this.newestFirst && this.historyPaginationEnabled()) {
+                if (this.isLoadingOlder) {
+                  ListItem() {
+                    Row({ space: 8 }) {
+                      LoadingProgress().width(18).height(18).color(ThunderbirdTheme.primary)
+                      Text('正在加载更早邮件').fontSize(13).fontColor(ThunderbirdTheme.onSurfaceVariant)
+                    }.width('100%').height(52).justifyContent(FlexAlign.Center)
+                  }
+                } else if (!this.hasMoreHistory && !this.starredOnly) {
+                  ListItem() {
+                    Text('没有更早的邮件了').width('100%').height(44).textAlign(TextAlign.Center)
+                      .fontSize(13).fontColor(ThunderbirdTheme.onSurfaceVariant)
+                  }
                 }
               }
             }
+            .width('100%').height('100%').scrollBar(BarState.Off)
+            .padding({ left: 8, right: 8, top: 6, bottom: 0 })
+            .backgroundColor(ThunderbirdTheme.surface)
+            .clip(true)
+            .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+            .onReachStart(() => {
+              if (!this.newestFirst && !this.isPullRefreshing && this.historyPaginationEnabled()) {
+                this.loadOlderMessages();
+              }
+            })
+            .onReachEnd(() => {
+              if (this.newestFirst && this.historyPaginationEnabled()) {
+                this.loadOlderMessages();
+              }
+            })
           }
-          .layoutWeight(1).width('100%').scrollBar(BarState.Off)
-          .padding({ left: 16, right: 16, top: 8, bottom: 12 })
-          .backgroundColor(ThunderbirdTheme.surface)
-          .clip(true)
-          .onReachStart(() => {
-            if (this.newestFirst) {
-              this.syncAccounts();
-            } else {
-              this.loadOlderMessages();
-            }
-          })
-          .onReachEnd(() => {
-            if (this.newestFirst) {
-              this.loadOlderMessages();
-            } else {
-              this.syncAccounts();
-            }
-          })
         }
+        .layoutWeight(1).width('100%')
+        .backgroundColor(ThunderbirdTheme.surface)
+        .refreshOffset(64)
+        .pullToRefresh(true)
+        .onRefreshing(() => this.refreshByPull())
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+
       }
       .width('100%').height('100%').backgroundColor(ThunderbirdTheme.surface)
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
 
       if (this.selectedIds.length === 0) {
         Button() {
           if (this.isOpeningComposer) {
             LoadingProgress().width(24).height(24).color(ThunderbirdTheme.primary)
           } else {
-            Image($r('app.media.ic_compose')).width(25).height(25).objectFit(ImageFit.Contain)
+            Row({ space: 8 }) {
+              Image($r('app.media.ic_compose')).width(23).height(23).objectFit(ImageFit.Contain)
+              Text('写邮件').fontSize(14).fontWeight(FontWeight.Bold).fontColor(ThunderbirdTheme.onPrimary)
+            }
           }
         }
-          .width(56).height(56)
+          .width(this.isOpeningComposer ? 56 : 112).height(56)
           .backgroundColor(ThunderbirdTheme.primary).borderRadius(28)
-          .shadow({ radius: 6, color: '#1F007DFF', offsetY: 2 })
-          .margin({ right: 18, bottom: 22 })
+          .shadow({ radius: 12, color: '#405367F8', offsetY: 5 })
+          .margin({ right: 18, bottom: 38 })
           .enabled(!this.isOpeningComposer)
           .onClick(() => this.openComposer())
       }
@@ -982,5 +1215,6 @@ struct Index {
       }
     }
     .width('100%').height('100%')
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
   }
 }

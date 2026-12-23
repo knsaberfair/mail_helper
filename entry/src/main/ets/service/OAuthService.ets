@@ -6,6 +6,8 @@ import { http, socket } from '@kit.NetworkKit';
 import { OAuthClientConfig, oauthClientConfig } from '../config/OAuthClientConfig';
 import { EmailProviderType } from '../model/MailModels';
 import { describeError } from './ErrorFormatter';
+import { BackendApi, BackendOAuthCompleteResponse } from './BackendApi';
+import { DeepLinkBroker } from './DeepLinkBroker';
 
 interface OAuthProviderSettings {
   authorizationEndpoint: string;
@@ -48,10 +50,13 @@ export class OAuthCredential {
   expiresAt: number;
   tokenEndpoint: string;
   scope: string;
+  backendManaged: boolean;
+  backendAccountId: string;
 
   constructor(provider: EmailProviderType, clientId: string, clientSecret: string, accessToken: string,
-    refreshToken: string, expiresAt: number, tokenEndpoint: string, scope: string) {
-    this.version = 1;
+    refreshToken: string, expiresAt: number, tokenEndpoint: string, scope: string,
+    backendManaged: boolean = false, backendAccountId: string = '') {
+    this.version = backendManaged ? 2 : 1;
     this.provider = provider;
     this.clientId = clientId;
     this.clientSecret = clientSecret;
@@ -60,6 +65,8 @@ export class OAuthCredential {
     this.expiresAt = expiresAt;
     this.tokenEndpoint = tokenEndpoint;
     this.scope = scope;
+    this.backendManaged = backendManaged;
+    this.backendAccountId = backendAccountId;
   }
 }
 
@@ -80,11 +87,18 @@ export class OAuthService {
   private decoder: util.TextDecoder = new util.TextDecoder('utf-8');
   private base64: util.Base64Helper = new util.Base64Helper();
 
-  async authorize(context: common.UIAbilityContext, provider: EmailProviderType, email: string): Promise<string> {
+  async authorize(context: common.UIAbilityContext, provider: EmailProviderType, email: string,
+    clientAccountId: string = `account_${Date.now()}`): Promise<string> {
+    const backend: BackendApi = new BackendApi();
+    if (backend.isEnabled()) {
+      return this.authorizeViaBackend(context, backend, provider, email, clientAccountId);
+    }
+    if (provider === EmailProviderType.GMAIL) {
+      throw new Error('Gmail 需要服务端授权，请先配置 HTTPS 邮箱服务并注册设备');
+    }
     const configuration: OAuthProviderSettings = this.configuration(provider);
     const client: OAuthClientConfig = oauthClientConfig(provider);
     const clientId: string = client.clientId.trim();
-    const clientSecret: string = client.clientSecret.trim();
     if (clientId.length === 0) {
       throw new Error(provider === EmailProviderType.OUTLOOK ?
         '应用尚未配置 Microsoft OAuth Client ID' : '应用尚未配置 OAuth Client ID');
@@ -93,12 +107,21 @@ export class OAuthService {
     const state: string = this.randomBase64Url(32);
     const challenge: string = await this.sha256Base64Url(verifier);
     const server: socket.TCPSocketServer = socket.constructTCPSocketServerInstance();
-    await server.listen({ address: '127.0.0.1', family: 1, port: 0 });
-    const localAddress: socket.NetAddress = await server.getLocalAddress();
-    const port: number = localAddress.port ?? 0;
-    if (port <= 0) {
-      await server.close();
-      throw new Error('无法创建 OAuth 本机回调端口');
+    let port: number = 0;
+    try {
+      await server.listen({ address: '127.0.0.1', family: 1, port: 0 });
+      const localAddress: socket.NetAddress = await server.getLocalAddress();
+      port = localAddress.port ?? 0;
+      if (port <= 0) {
+        await server.close();
+        throw new Error('无法创建 OAuth 本机回调端口');
+      }
+    } catch (error) {
+      try {
+        await server.close();
+      } catch (_closeError) {
+      }
+      throw new Error(`创建 OAuth 回调服务失败：${describeError(error)}`);
     }
     const redirectUri: string = `http://${configuration.redirectHost}:${port}/oauth/callback`;
     const callback: Promise<OAuthCallbackResult> = this.waitForCallback(server);
@@ -125,9 +148,6 @@ export class OAuthService {
         ['redirect_uri', redirectUri],
         ['grant_type', 'authorization_code']
       ];
-      if (provider === EmailProviderType.GMAIL && clientSecret.trim().length > 0) {
-        tokenParameters.push(['client_secret', clientSecret.trim()]);
-      }
       const token: OAuthTokenResponse = await this.requestToken(configuration.tokenEndpoint,
         this.form(tokenParameters));
       const accessToken: string = token.access_token ?? '';
@@ -139,6 +159,8 @@ export class OAuthService {
         accessToken, token.refresh_token ?? '', Date.now() + Math.max(60, expiresIn) * 1000,
         configuration.tokenEndpoint, token.scope ?? configuration.scope);
       return JSON.stringify(credential);
+    } catch (error) {
+      throw new Error(describeError(error));
     } finally {
       try {
         await server.close();
@@ -152,6 +174,18 @@ export class OAuthService {
     const credential: OAuthCredential = this.parseCredential(serializedCredential);
     if (credential.provider !== provider) {
       throw new Error('OAuth 凭据与邮箱服务商不匹配，请重新登录');
+    }
+    if (credential.backendManaged) {
+      if (credential.backendAccountId.length === 0) {
+        throw new Error('服务端 OAuth 账户标识缺失，请重新登录');
+      }
+      if (credential.expiresAt > Date.now() + 5 * 60 * 1000 && credential.accessToken.length > 0) {
+        return new OAuthResolvedCredential(credential.accessToken, serializedCredential, false);
+      }
+      const token = await new BackendApi().accessToken(credential.backendAccountId);
+      credential.accessToken = token.access_token;
+      credential.expiresAt = token.expires_at;
+      return new OAuthResolvedCredential(token.access_token, JSON.stringify(credential), true);
     }
     if (credential.expiresAt > Date.now() + 5 * 60 * 1000 && credential.accessToken.length > 0) {
       return new OAuthResolvedCredential(credential.accessToken, serializedCredential, false);
@@ -209,6 +243,23 @@ export class OAuthService {
     throw new Error('当前邮箱服务商不支持 OAuth 登录');
   }
 
+  private async authorizeViaBackend(context: common.UIAbilityContext, backend: BackendApi,
+    provider: EmailProviderType, email: string, clientAccountId: string): Promise<string> {
+    try {
+      const authorizationUrl: string = await backend.startOAuth(provider, email.trim(), clientAccountId);
+      await context.startAbility({ action: 'ohos.want.action.viewData', uri: authorizationUrl });
+      const grant: string = await DeepLinkBroker.waitForOAuthGrant();
+      const completed: BackendOAuthCompleteResponse = await backend.completeOAuth(grant);
+      if (completed.provider !== provider || completed.client_account_id !== clientAccountId) {
+        throw new Error('服务端 OAuth 回调账户不匹配，请重新登录');
+      }
+      return JSON.stringify(new OAuthCredential(provider, '', '', completed.access_token, '',
+        completed.expires_at, 'backend', '', true, completed.account_id));
+    } catch (error) {
+      throw new Error(`OAuth 授权失败：${describeError(error)}`);
+    }
+  }
+
   private authorizationUrl(provider: EmailProviderType, configuration: OAuthProviderSettings,
     clientId: string, email: string, redirectUri: string, state: string, challenge: string): string {
     const parameters: string[][] = [
@@ -247,7 +298,7 @@ export class OAuthService {
       server.on('connect', (connection: socket.TCPSocketConnection) => {
         connection.on('message', (messageInfo: socket.SocketMessageInfo) => {
           if (completed) return;
-          const request: string = this.decoder.decode(new Uint8Array(messageInfo.message));
+          const request: string = this.decoder.decodeToString(new Uint8Array(messageInfo.message));
           const result: OAuthCallbackResult = this.parseCallbackRequest(request);
           const validRequest: boolean = request.startsWith('GET /oauth/callback?') ||
             request.startsWith('GET /oauth/callback ');
@@ -332,13 +383,14 @@ export class OAuthService {
   private parseCredential(serializedCredential: string): OAuthCredential {
     try {
       const parsed: OAuthCredential = JSON.parse(serializedCredential) as OAuthCredential;
-      if (!parsed || parsed.version !== 1 || !parsed.provider || !parsed.clientId ||
-        !parsed.accessToken || !parsed.tokenEndpoint) {
+      if (!parsed || (parsed.version !== 1 && parsed.version !== 2) || !parsed.provider ||
+        !parsed.accessToken) {
         throw new Error('凭据格式不完整');
       }
       return new OAuthCredential(parsed.provider, parsed.clientId, parsed.clientSecret ?? '',
         parsed.accessToken, parsed.refreshToken ?? '', parsed.expiresAt ?? 0,
-        parsed.tokenEndpoint, parsed.scope ?? '');
+        parsed.tokenEndpoint, parsed.scope ?? '', parsed.backendManaged ?? parsed.version === 2,
+        parsed.backendAccountId ?? '');
     } catch (error) {
       throw new Error(`OAuth 凭据已损坏，请重新登录：${describeError(error)}`);
     }
@@ -370,14 +422,22 @@ export class OAuthService {
   }
 
   private randomBase64Url(length: number): string {
-    const bytes: Uint8Array = cryptoFramework.createRandom().generateRandomSync(length).data;
-    return this.base64.encodeToStringSync(bytes, util.Type.BASIC_URL_SAFE).replace(/=+$/g, '');
+    try {
+      const bytes: Uint8Array = cryptoFramework.createRandom().generateRandomSync(length).data;
+      return this.base64.encodeToStringSync(bytes, util.Type.BASIC_URL_SAFE).replace(/=+$/g, '');
+    } catch (error) {
+      throw new Error(`生成 OAuth 随机参数失败：${describeError(error)}`);
+    }
   }
 
   private async sha256Base64Url(value: string): Promise<string> {
-    const digest: cryptoFramework.Md = cryptoFramework.createMd('SHA256');
-    await digest.update({ data: this.encoder.encodeInto(value) });
-    const result: cryptoFramework.DataBlob = await digest.digest();
-    return this.base64.encodeToStringSync(result.data, util.Type.BASIC_URL_SAFE).replace(/=+$/g, '');
+    try {
+      const digest: cryptoFramework.Md = cryptoFramework.createMd('SHA256');
+      await digest.update({ data: this.encoder.encodeInto(value) });
+      const result: cryptoFramework.DataBlob = await digest.digest();
+      return this.base64.encodeToStringSync(result.data, util.Type.BASIC_URL_SAFE).replace(/=+$/g, '');
+    } catch (error) {
+      throw new Error(`生成 OAuth PKCE 摘要失败：${describeError(error)}`);
+    }
   }
 }

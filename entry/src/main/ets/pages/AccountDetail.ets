@@ -1,5 +1,5 @@
 import { LocalMailRepository } from '../data/LocalMailRepository';
-import { EmailAccount } from '../model/MailModels';
+import { EmailAccount, EmailProviderType } from '../model/MailModels';
 import { findProvider } from '../model/ProviderConfig';
 import { ThunderbirdTheme } from '../theme/ThunderbirdTheme';
 import { AccountServerSettings, AuthenticationMethod } from '../model/MailServerModels';
@@ -7,9 +7,16 @@ import { MailServerProbe, ProbeResult } from '../service/MailServerProbe';
 import { AccountSyncResult, MailAccountSyncService } from '../service/MailAccountSyncService';
 import { describeError } from '../service/ErrorFormatter';
 import { OAuthResolvedCredential, OAuthService } from '../service/OAuthService';
+import { BackendApi } from '../service/BackendApi';
+import { gmailBackendAccountId, GmailRelayClient } from '../service/GmailRelayClient';
 
 interface AccountDetailParams {
   accountId?: string;
+}
+
+interface BackendManagedCredential {
+  backendManaged?: boolean;
+  backendAccountId?: string;
 }
 
 @Entry
@@ -67,6 +74,12 @@ struct AccountDetail {
     try {
       let secret: string = await this.repository.readAccountCredential(this.account.id);
       if (secret.length === 0) throw new Error('账户没有可用的授权凭据');
+      if (this.account.provider === EmailProviderType.GMAIL) {
+        this.operationStatus = '正在验证 Gmail 服务连接';
+        await new GmailRelayClient(this.repository).probe(gmailBackendAccountId(secret));
+        this.operationStatus = 'Gmail 服务连接正常';
+        return;
+      }
       if (this.serverSettings.incoming.authentication === AuthenticationMethod.OAUTH2) {
         const resolved: OAuthResolvedCredential = await this.oauthService.resolveAccessToken(
           this.account.provider, secret);
@@ -114,7 +127,7 @@ struct AccountDetail {
 
   private confirmDelete(): void {
     if (!this.account) return;
-    AlertDialog.show({
+    this.getUIContext().showAlertDialog({
       title: '删除账户',
       message: `确定从本机删除 ${this.account.email} 吗？本地邮件和待同步操作也会被移除。`,
       primaryButton: {
@@ -132,6 +145,19 @@ struct AccountDetail {
   private async deleteAccount(): Promise<void> {
     if (!this.account) return;
     try {
+      const credentialText: string = await this.repository.readAccountCredential(this.account.id);
+      if (credentialText.length > 0) {
+        try {
+          const credential: BackendManagedCredential = JSON.parse(credentialText) as BackendManagedCredential;
+          if (credential.backendManaged && (credential.backendAccountId ?? '').length > 0) {
+            await new BackendApi(this.repository).removeAccount(credential.backendAccountId ?? '');
+          }
+        } catch (error) {
+          if (credentialText.includes('"backendManaged":true')) {
+            throw new Error(describeError(error));
+          }
+        }
+      }
       await this.repository.removeAccount(this.account.id);
       this.showToast('账户已删除');
       this.getUIContext().getRouter().back();

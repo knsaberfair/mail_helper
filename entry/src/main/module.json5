@@ -5,6 +5,12 @@
     "description": "$string:module_desc",
     "mainElement": "EntryAbility",
     "deviceTypes": ["phone"],
+    "metadata": [
+      {
+        "name": "client_id",
+        "value": "2037152627963199488"
+      }
+    ],
     "deliveryWithInstall": true,
     "installationFree": false,
     "pages": "$profile:main_pages",
@@ -32,6 +38,12 @@
                 "host": "oauth",
                 "path": "complete",
                 "linkFeature": "Login"
+              },
+              {
+                "scheme": "mailhelper",
+                "host": "mail",
+                "path": "open",
+                "linkFeature": "Mail"
               }
             ]
           }

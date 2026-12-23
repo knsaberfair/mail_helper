@@ -2,6 +2,9 @@
 
 面向 HarmonyOS NEXT 的原生多账户邮箱客户端 MVP，使用 ArkTS、ArkUI 和 Stage 模型。
 
+Gmail / Outlook 的实时推送部署与验收说明见
+[docs/REALTIME_PUSH.md](docs/REALTIME_PUSH.md)，服务端位于 [server/](server/README.md)。
+
 当前版本已经包含：
 
 - 统一收件箱和账户筛选

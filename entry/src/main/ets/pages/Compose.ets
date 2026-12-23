@@ -1,5 +1,4 @@
 import { picker } from '@kit.CoreFileKit';
-import { contact } from '@kit.ContactsKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { LocalMailRepository } from '../data/LocalMailRepository';
 import { DraftMessage, EmailAccount, MailAttachment } from '../model/MailModels';
@@ -34,6 +33,12 @@ struct Compose {
   @State private requestReadReceipt: boolean = false;
   @State private showFormatToolbar: boolean = false;
   @State private autoSaveText: string = '草稿自动保存';
+  @State private recentRecipients: string[] = [];
+  @State private activeRecipientField: string = '';
+  @State private toInput: string = '';
+  @State private ccInput: string = '';
+  @State private bccInput: string = '';
+  @State private invalidRecipientField: string = '';
   private draftId: string = '';
   private autoSaveTimer: number = -1;
 
@@ -50,7 +55,10 @@ struct Compose {
   }
 
   private async loadComposer(preferredAccountId: string): Promise<void> {
-    this.accounts = await this.repository.listAccounts();
+    const accounts: EmailAccount[] = await this.repository.listAccounts();
+    const recentRecipients: string[] = await this.repository.listRecentRecipients();
+    this.accounts = accounts;
+    this.recentRecipients = recentRecipients;
     if (this.draftId.length > 0) {
       const draft: DraftMessage | undefined = await this.repository.getDraft(this.draftId);
       if (draft) {
@@ -135,6 +143,10 @@ struct Compose {
   }
 
   private async saveCurrentDraft(showFeedback: boolean): Promise<void> {
+    if (showFeedback && !this.commitAllRecipientInputs()) {
+      this.autoSaveText = '请检查邮箱地址';
+      return;
+    }
     if (!this.hasDraftContent() || this.selectedAccountId.length === 0) {
       this.autoSaveText = '草稿自动保存';
       return;
@@ -142,6 +154,7 @@ struct Compose {
     try {
       this.autoSaveText = '正在保存草稿';
       this.draftId = await this.repository.saveDraft(this.buildDraft());
+      await this.rememberCurrentRecipients();
       this.autoSaveText = '草稿已保存';
       if (showFeedback) {
         this.showToast('草稿已保存');
@@ -212,29 +225,6 @@ struct Compose {
     }
   }
 
-  private async selectContacts(): Promise<void> {
-    try {
-      const contacts: contact.Contact[] = await contact.selectContacts();
-      const addresses: string[] = [];
-      for (let contactIndex: number = 0; contactIndex < contacts.length; contactIndex++) {
-        const emails: contact.Email[] = contacts[contactIndex].emails ?? [];
-        for (let emailIndex: number = 0; emailIndex < emails.length; emailIndex++) {
-          if (emails[emailIndex].email.length > 0) {
-            addresses.push(emails[emailIndex].email);
-          }
-        }
-      }
-      if (addresses.length > 0) {
-        this.to = this.to.trim().length > 0 ? `${this.to}, ${addresses.join(', ')}` : addresses.join(', ');
-        this.scheduleAutoSave();
-      } else {
-        this.showToast('所选联系人没有邮箱地址');
-      }
-    } catch (error) {
-      this.showToast(`未能选择联系人：${error}`);
-    }
-  }
-
   private removeAttachment(attachmentId: string): void {
     this.attachments = this.attachments.filter((attachment: MailAttachment) => attachment.id !== attachmentId);
     this.scheduleAutoSave();
@@ -246,6 +236,10 @@ struct Compose {
   }
 
   private async send(): Promise<void> {
+    if (!this.commitAllRecipientInputs()) {
+      this.autoSaveText = '请检查邮箱地址';
+      return;
+    }
     if (this.selectedAccountId.length === 0) {
       this.showToast('请先添加或选择发件账户');
       return;
@@ -260,7 +254,7 @@ struct Compose {
       return;
     }
     if (this.subject.trim().length === 0) {
-      AlertDialog.show({
+      this.getUIContext().showAlertDialog({
         title: '邮件没有主题',
         message: '确定仍要发送这封邮件吗？',
         primaryButton: { value: '返回填写', action: () => {} },
@@ -277,9 +271,162 @@ struct Compose {
     return (angle ? angle[1] : clean).trim();
   }
 
+  private addressValues(value: string): string[] {
+    return value.split(/[;,，；\r\n]+/).map((item: string) => item.trim())
+      .filter((item: string) => item.length > 0);
+  }
+
+  private isValidAddress(value: string): boolean {
+    return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(this.mailbox(value));
+  }
+
+  private recipientValue(field: string): string {
+    if (field === 'to') return this.to;
+    if (field === 'cc') return this.cc;
+    return this.bcc;
+  }
+
+  private recipientInput(field: string): string {
+    if (field === 'to') return this.toInput;
+    if (field === 'cc') return this.ccInput;
+    return this.bccInput;
+  }
+
+  private setRecipientInput(field: string, value: string): void {
+    if (field === 'to') {
+      this.toInput = value;
+    } else if (field === 'cc') {
+      this.ccInput = value;
+    } else {
+      this.bccInput = value;
+    }
+  }
+
+  private setRecipientValue(field: string, value: string): void {
+    if (field === 'to') {
+      this.to = value;
+    } else if (field === 'cc') {
+      this.cc = value;
+    } else {
+      this.bcc = value;
+    }
+  }
+
+  private recipientAddresses(field: string): string[] {
+    return this.addressValues(this.recipientValue(field));
+  }
+
+  private addRecipients(field: string, values: string[]): boolean {
+    const current: string[] = this.recipientAddresses(field);
+    const allSelected: string[] = this.selectedRecipientAddresses();
+    let added: boolean = false;
+    for (let index: number = 0; index < values.length; index++) {
+      const address: string = this.mailbox(values[index]);
+      if (!this.isValidAddress(address)) continue;
+      const lowerAddress: string = address.toLowerCase();
+      if (!allSelected.includes(lowerAddress)) {
+        current.push(address);
+        allSelected.push(lowerAddress);
+        added = true;
+      }
+    }
+    if (added) {
+      this.setRecipientValue(field, current.join(', '));
+      this.scheduleAutoSave();
+    }
+    return added;
+  }
+
+  private removeRecipient(field: string, address: string): void {
+    const remaining: string[] = this.recipientAddresses(field)
+      .filter((item: string) => item.toLowerCase() !== address.toLowerCase());
+    this.setRecipientValue(field, remaining.join(', '));
+    this.scheduleAutoSave();
+  }
+
+  private handleRecipientInput(field: string, value: string): void {
+    this.invalidRecipientField = '';
+    if (!/[;,，；\s]/.test(value)) {
+      this.setRecipientInput(field, value);
+      return;
+    }
+    const parts: string[] = value.split(/[;,，；\s]+/).filter((item: string) => item.length > 0);
+    const remaining: string[] = [];
+    for (let index: number = 0; index < parts.length; index++) {
+      if (this.isValidAddress(parts[index])) {
+        this.addRecipients(field, [parts[index]]);
+      } else {
+        remaining.push(parts[index]);
+      }
+    }
+    this.setRecipientInput(field, remaining.join(' '));
+  }
+
+  private commitRecipientInput(field: string): boolean {
+    const value: string = this.recipientInput(field).trim();
+    if (value.length === 0) {
+      if (this.invalidRecipientField === field) this.invalidRecipientField = '';
+      return true;
+    }
+    const parts: string[] = value.split(/[;,，；\s]+/).filter((item: string) => item.length > 0);
+    for (let index: number = 0; index < parts.length; index++) {
+      if (!this.isValidAddress(parts[index])) {
+        this.invalidRecipientField = field;
+        return false;
+      }
+    }
+    this.addRecipients(field, parts);
+    this.setRecipientInput(field, '');
+    if (this.invalidRecipientField === field) this.invalidRecipientField = '';
+    return true;
+  }
+
+  private commitAllRecipientInputs(): boolean {
+    if (!this.commitRecipientInput('to')) return false;
+    if (!this.commitRecipientInput('cc')) return false;
+    return this.commitRecipientInput('bcc');
+  }
+
+  private validCurrentRecipients(): string[] {
+    const pattern: RegExp = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+    const values: string[] = this.addressValues(`${this.to},${this.cc},${this.bcc}`);
+    const addresses: string[] = [];
+    for (let index: number = 0; index < values.length; index++) {
+      const address: string = this.mailbox(values[index]);
+      if (pattern.test(address) && !addresses.some((item: string) =>
+        item.toLowerCase() === address.toLowerCase())) {
+        addresses.push(address);
+      }
+    }
+    return addresses;
+  }
+
+  private async rememberCurrentRecipients(): Promise<void> {
+    const addresses: string[] = this.validCurrentRecipients();
+    if (addresses.length > 0) {
+      this.recentRecipients = await this.repository.rememberRecentRecipients(addresses);
+    }
+  }
+
+  private selectedRecipientAddresses(): string[] {
+    return this.validCurrentRecipients().map((address: string) => address.toLowerCase());
+  }
+
+  private availableRecentRecipients(): string[] {
+    const selected: string[] = this.selectedRecipientAddresses();
+    const query: string = this.recipientInput(this.activeRecipientField).trim().toLowerCase();
+    return this.recentRecipients.filter((address: string) => !selected.includes(address.toLowerCase()) &&
+      (query.length === 0 || address.toLowerCase().includes(query))).slice(0, 10);
+  }
+
+  private selectRecentRecipient(address: string): void {
+    if (this.activeRecipientField.length === 0) return;
+    this.addRecipients(this.activeRecipientField, [address]);
+    this.setRecipientInput(this.activeRecipientField, '');
+  }
+
   private firstInvalidAddress(): string {
-    const values: string[] = `${this.to},${this.cc},${this.bcc}`.split(/[;,]/)
-      .map((value: string) => value.trim()).filter((value: string) => value.length > 0);
+    const values: string[] = this.addressValues(`${this.to},${this.cc},${this.bcc}`);
     const pattern: RegExp = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
     for (let index: number = 0; index < values.length; index++) {
       if (!pattern.test(this.mailbox(values[index]))) {
@@ -311,6 +458,10 @@ struct Compose {
     if (this.autoSaveTimer >= 0) {
       clearTimeout(this.autoSaveTimer);
     }
+    if (!this.commitAllRecipientInputs()) {
+      this.autoSaveText = '请检查邮箱地址';
+      return;
+    }
     if (this.hasDraftContent()) {
       await this.saveCurrentDraft(true);
     }
@@ -326,11 +477,74 @@ struct Compose {
   }
 
   @Builder
+  private recipientEditor(field: string, placeholder: string, fontSize: number) {
+    Column({ space: 2 }) {
+      if (this.recipientAddresses(field).length > 0) {
+        Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start, alignItems: ItemAlign.Start }) {
+          ForEach(this.recipientAddresses(field), (address: string) => {
+            Button() {
+              Row({ space: 4 }) {
+                Text(address).fontSize(12).fontColor(ThunderbirdTheme.onPrimaryContainer)
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .constraintSize({ maxWidth: 188 })
+                Image($r('app.media.ic_close')).width(13).height(13).objectFit(ImageFit.Contain)
+                  .fillColor(ThunderbirdTheme.onPrimaryContainer)
+              }
+            }
+            .height(32).padding({ left: 10, right: 8 })
+            .margin({ right: 6, bottom: 6 })
+            .backgroundColor(ThunderbirdTheme.primaryContainer)
+            .borderRadius(ThunderbirdTheme.pillRadius)
+            .onClick(() => this.removeRecipient(field, address))
+          }, (address: string) => `${field}_${address}`)
+        }
+        .width('100%')
+      }
+      TextInput({ placeholder: placeholder, text: this.recipientInput(field) })
+        .width('100%').height(44).fontSize(fontSize).type(InputType.Email)
+        .padding({ left: 4, right: 4 })
+        .backgroundColor(this.invalidRecipientField === field ? ThunderbirdTheme.errorContainer : Color.Transparent)
+        .borderRadius(ThunderbirdTheme.controlRadius)
+        .onChange((value: string) => this.handleRecipientInput(field, value))
+        .onFocus(() => this.activeRecipientField = field)
+        .onBlur(() => this.commitRecipientInput(field))
+        .onSubmit(() => this.commitRecipientInput(field))
+    }
+    .layoutWeight(1).alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
   private bottomTool(icon: Resource, action: () => void) {
     Button() {
       Image(icon).width(22).height(22).objectFit(ImageFit.Contain)
+        .fillColor(ThunderbirdTheme.onSurfaceVariant)
     }
     .width(48).height(48).backgroundColor(Color.Transparent).onClick(action)
+  }
+
+  @Builder
+  private recentRecipientPicker(field: string) {
+    if (this.activeRecipientField === field && this.availableRecentRecipients().length > 0) {
+      Row({ space: 8 }) {
+        Text('最近使用').fontSize(12).fontColor(ThunderbirdTheme.onSurfaceVariant)
+        List({ space: 6 }) {
+          ForEach(this.availableRecentRecipients(), (address: string) => {
+            ListItem() {
+              Button(address)
+                .height(34).fontSize(12).fontColor(ThunderbirdTheme.onPrimaryContainer)
+                .backgroundColor(ThunderbirdTheme.primaryContainer)
+                .borderRadius(ThunderbirdTheme.pillRadius)
+                .padding({ left: 12, right: 12 })
+                .onClick(() => this.selectRecentRecipient(address))
+            }
+          }, (address: string) => address)
+        }
+        .layoutWeight(1).height(38).listDirection(Axis.Horizontal).scrollBar(BarState.Off)
+      }
+      .width('100%').height(48).padding({ left: 16, right: 12 })
+      .backgroundColor(ThunderbirdTheme.surfaceLow)
+      .border({ width: { bottom: 1 }, color: ThunderbirdTheme.outlineVariant })
+    }
   }
 
   build() {
@@ -364,50 +578,36 @@ struct Compose {
 
         Row() {
           this.fieldLabel('收件人')
-          TextInput({ placeholder: '输入邮箱地址', text: this.to })
-            .layoutWeight(1).height(52).fontSize(15).type(InputType.Email)
-            .padding({ left: 2, right: 2 }).backgroundColor(Color.Transparent)
-            .onChange((value: string) => {
-              this.to = value;
-              this.scheduleAutoSave();
-            })
+          this.recipientEditor('to', '输入邮箱，回车确认', 15)
           Button() {
             Image(this.showCcBcc ? $r('app.media.ic_chevron_up') : $r('app.media.ic_chevron_down'))
               .width(20).height(20).objectFit(ImageFit.Contain).fillColor(ThunderbirdTheme.primary)
           }
           .width(44).height(44).backgroundColor(Color.Transparent)
           .onClick(() => this.showCcBcc = !this.showCcBcc)
-          Button() {
-            Image($r('app.media.ic_contacts_add')).width(22).height(22).objectFit(ImageFit.Contain)
-              .fillColor(ThunderbirdTheme.primary)
-          }
-          .width(44).height(44).backgroundColor(Color.Transparent)
-          .onClick(() => this.selectContacts())
         }
-        .width('100%').padding({ left: 16, right: 8 })
+        .width('100%').padding({ left: 16, right: 12, top: 4, bottom: 4 })
+        .alignItems(VerticalAlign.Top)
         .border({ width: { bottom: 1 }, color: ThunderbirdTheme.outlineVariant })
+
+        this.recentRecipientPicker('to')
 
         if (this.showCcBcc) {
           Row() {
             this.fieldLabel('抄送')
-            TextInput({ placeholder: '输入抄送地址', text: this.cc })
-              .layoutWeight(1).height(50).fontSize(14).backgroundColor(Color.Transparent)
-              .onChange((value: string) => {
-                this.cc = value;
-                this.scheduleAutoSave();
-              })
-          }.width('100%').padding({ left: 16, right: 16 })
+            this.recipientEditor('cc', '输入抄送邮箱，回车确认', 14)
+          }
+          .width('100%').padding({ left: 16, right: 16, top: 4, bottom: 4 })
+          .alignItems(VerticalAlign.Top)
+          this.recentRecipientPicker('cc')
           Row() {
             this.fieldLabel('密送')
-            TextInput({ placeholder: '输入密送地址', text: this.bcc })
-              .layoutWeight(1).height(50).fontSize(14).backgroundColor(Color.Transparent)
-              .onChange((value: string) => {
-                this.bcc = value;
-                this.scheduleAutoSave();
-              })
+            this.recipientEditor('bcc', '输入密送邮箱，回车确认', 14)
           }
-          .width('100%').padding({ left: 16, right: 16 })
+          .width('100%').padding({ left: 16, right: 16, top: 4, bottom: 4 })
+          .alignItems(VerticalAlign.Top)
           .border({ width: { bottom: 1 }, color: ThunderbirdTheme.outlineVariant })
+          this.recentRecipientPicker('bcc')
         }
 
         Row() {
@@ -418,6 +618,7 @@ struct Compose {
               this.subject = value;
               this.scheduleAutoSave();
             })
+            .onFocus(() => this.activeRecipientField = '')
         }
         .width('100%').height(54).padding({ left: 16, right: 16 })
         .border({ width: { bottom: 1 }, color: ThunderbirdTheme.outlineVariant })
@@ -427,7 +628,7 @@ struct Compose {
             ForEach(this.attachments, (attachment: MailAttachment) => {
               ListItem() {
                 Row({ space: 10 }) {
-                  Image(attachment.mimeType === 'image/*' ? $r('app.media.ic_image') :
+                  Image(attachment.mimeType.startsWith('image/') ? $r('app.media.ic_image') :
                     $r('app.media.ic_attachment')).width(20).height(20).objectFit(ImageFit.Contain)
                     .fillColor(ThunderbirdTheme.primary)
                   Text(attachment.name).layoutWeight(1).fontSize(13).fontColor(ThunderbirdTheme.onSurface)
@@ -453,6 +654,7 @@ struct Compose {
             this.body = value;
             this.scheduleAutoSave();
           })
+          .onFocus(() => this.activeRecipientField = '')
 
         if (this.showFormatToolbar) {
           Row({ space: 6 }) {

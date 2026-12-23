@@ -1,9 +1,8 @@
 import { EmailProviderType } from '../model/MailModels';
-import oauthClients from './oauth-clients.json';
+import oauthClients from './oauth-client-ids.json';
 
 interface OAuthClientEntry {
   clientId: string;
-  clientSecret: string;
 }
 
 interface OAuthClientsFile {
@@ -24,14 +23,12 @@ export class OAuthClientConfig {
 const CLIENTS: OAuthClientsFile = oauthClients as OAuthClientsFile;
 
 const GMAIL_CLIENT: OAuthClientConfig = new OAuthClientConfig(
-  CLIENTS.gmail.clientId,
-  CLIENTS.gmail.clientSecret
+  CLIENTS.gmail.clientId
 );
 
 // Outlook 公共客户端使用 PKCE，不配置 Client Secret。
 const OUTLOOK_CLIENT: OAuthClientConfig = new OAuthClientConfig(
-  CLIENTS.outlook.clientId,
-  CLIENTS.outlook.clientSecret
+  CLIENTS.outlook.clientId
 );
 
 export function oauthClientConfig(provider: EmailProviderType): OAuthClientConfig {

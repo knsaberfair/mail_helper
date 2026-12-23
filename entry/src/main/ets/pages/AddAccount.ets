@@ -9,6 +9,7 @@ import { MailServerProbe, ProbeResult } from '../service/MailServerProbe';
 import { describeError } from '../service/ErrorFormatter';
 import { OAuthCredential, OAuthService } from '../service/OAuthService';
 import { ThunderbirdTheme } from '../theme/ThunderbirdTheme';
+import { gmailBackendAccountId, GmailRelayClient } from '../service/GmailRelayClient';
 
 @Entry
 @Component
@@ -137,31 +138,38 @@ struct AddAccount {
       }
       let storedCredential: string = this.secret;
       let loginCredential: string = this.secret;
+      const localAccountId: string = `account_${Date.now()}`;
       if (provider.authType === AuthType.OAUTH_PKCE) {
         this.connectionStatus = `正在打开 ${provider.name} 安全登录页面…`;
         const context: common.UIAbilityContext =
           this.getUIContext().getHostContext() as common.UIAbilityContext;
-        storedCredential = await this.oauthService.authorize(context, provider.type, this.email.trim());
+        storedCredential = await this.oauthService.authorize(
+          context, provider.type, this.email.trim(), localAccountId);
         const oauthCredential: OAuthCredential = JSON.parse(storedCredential) as OAuthCredential;
         loginCredential = oauthCredential.accessToken;
       }
-      this.connectionStatus = `正在连接收件服务器 ${settings.incoming.host}:${settings.incoming.port}…`;
-      const loginResult: ProbeResult = await this.serverProbe.validateImapLogin(
-        settings.incoming, settings.incoming.username, loginCredential);
-      if (!loginResult.reachable) {
-        this.connectionStatus = this.connectionFailure('收件服务器', settings.incoming, loginResult.detail);
-        this.showToast(this.connectionStatus);
-        return;
-      }
-      this.connectionStatus = `正在检查发件服务器 ${settings.outgoing.host}:${settings.outgoing.port}…`;
-      const outgoingResult: ProbeResult = await this.serverProbe.probe(settings.outgoing);
-      if (!outgoingResult.reachable) {
-        this.connectionStatus = this.connectionFailure('发件服务器', settings.outgoing, outgoingResult.detail);
-        this.showToast(this.connectionStatus);
-        return;
+      if (provider.type === EmailProviderType.GMAIL) {
+        this.connectionStatus = '正在通过邮箱服务验证 Gmail 连接…';
+        await new GmailRelayClient(this.repository).probe(gmailBackendAccountId(storedCredential));
+      } else {
+        this.connectionStatus = `正在连接收件服务器 ${settings.incoming.host}:${settings.incoming.port}…`;
+        const loginResult: ProbeResult = await this.serverProbe.validateImapLogin(
+          settings.incoming, settings.incoming.username, loginCredential);
+        if (!loginResult.reachable) {
+          this.connectionStatus = this.connectionFailure('收件服务器', settings.incoming, loginResult.detail);
+          this.showToast(this.connectionStatus);
+          return;
+        }
+        this.connectionStatus = `正在检查发件服务器 ${settings.outgoing.host}:${settings.outgoing.port}…`;
+        const outgoingResult: ProbeResult = await this.serverProbe.probe(settings.outgoing);
+        if (!outgoingResult.reachable) {
+          this.connectionStatus = this.connectionFailure('发件服务器', settings.outgoing, outgoingResult.detail);
+          this.showToast(this.connectionStatus);
+          return;
+        }
       }
       const name: string = this.displayName.trim().length > 0 ? this.displayName : provider.name;
-      await this.repository.addAccount(new EmailAccount(`account_${Date.now()}`, this.email.trim(), name,
+      await this.repository.addAccount(new EmailAccount(localAccountId, this.email.trim(), name,
         provider.type, provider.color), storedCredential, settings);
       this.connectionStatus = '账户创建成功';
       this.showToast('邮箱账户已添加');

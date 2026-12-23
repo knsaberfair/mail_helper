@@ -53,6 +53,38 @@ export class MailAddress {
   }
 }
 
+export enum MailContentBlockType {
+  PARAGRAPH = 'paragraph',
+  HEADING = 'heading',
+  QUOTE = 'quote',
+  LIST_ITEM = 'list_item',
+  IMAGE = 'image',
+  DIVIDER = 'divider',
+  CODE = 'code',
+  TABLE = 'table'
+}
+
+export class MailContentBlock {
+  type: MailContentBlockType;
+  text: string;
+  level: number;
+  url: string;
+  ordered: boolean;
+  position: number;
+  rows: string[][];
+
+  constructor(type: MailContentBlockType, text: string = '', level: number = 0, url: string = '',
+    ordered: boolean = false, position: number = 0, rows: string[][] = []) {
+    this.type = type;
+    this.text = text;
+    this.level = level;
+    this.url = url;
+    this.ordered = ordered;
+    this.position = position;
+    this.rows = rows;
+  }
+}
+
 export class MailMessage {
   id: string;
   accountId: string;
@@ -67,11 +99,12 @@ export class MailMessage {
   isStarred: boolean;
   hasAttachments: boolean;
   htmlBody: string;
+  contentBlocks: MailContentBlock[];
 
   constructor(id: string, accountId: string, folder: MailFolder, sender: MailAddress,
     recipients: MailAddress[], subject: string, preview: string, plainBody: string,
     receivedAt: string, isRead: boolean = false, isStarred: boolean = false,
-    hasAttachments: boolean = false, htmlBody: string = '') {
+    hasAttachments: boolean = false, htmlBody: string = '', contentBlocks: MailContentBlock[] = []) {
     this.id = id;
     this.accountId = accountId;
     this.folder = folder;
@@ -85,6 +118,7 @@ export class MailMessage {
     this.isStarred = isStarred;
     this.hasAttachments = hasAttachments;
     this.htmlBody = htmlBody;
+    this.contentBlocks = contentBlocks;
   }
 }
 
@@ -94,14 +128,18 @@ export class MailAttachment {
   name: string;
   mimeType: string;
   size: number;
+  content: Uint8Array;
+  partId: string;
 
   constructor(id: string, uri: string, name: string, mimeType: string = 'application/octet-stream',
-    size: number = 0) {
+    size: number = 0, content: Uint8Array = new Uint8Array(0), partId: string = '') {
     this.id = id;
     this.uri = uri;
     this.name = name;
     this.mimeType = mimeType;
     this.size = size;
+    this.content = content;
+    this.partId = partId;
   }
 }
 
