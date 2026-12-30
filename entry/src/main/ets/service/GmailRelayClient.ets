@@ -183,7 +183,8 @@ export class GmailRelayClient extends ImapClient {
         recipients.push(address);
       }
     }
-    const body: RelaySend = { recipients: recipients, mime: new MimeMessageBuilder().build(account, draft) };
+    const mime: string = await new MimeMessageBuilder().build(account, draft);
+    const body: RelaySend = { recipients: recipients, mime: mime };
     await this.backend.gmailRequest<Object>(accountId, 'send', http.RequestMethod.POST, body);
   }
 

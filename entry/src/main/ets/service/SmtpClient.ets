@@ -53,7 +53,7 @@ export class SmtpClient {
       this.requireAnyCode(response, [250, 251], `收件人 ${recipients[index]} 被服务器拒绝`);
     }
     this.requireCode(await this.command('DATA', 354), 354, 'SMTP 服务器未进入邮件内容接收状态');
-    const mime: string = this.mimeBuilder.build(account, draft);
+    const mime: string = await this.mimeBuilder.build(account, draft);
     const dotStuffed: string = mime.replace(/\r\n\./g, '\r\n..');
     const accepted: string = await this.channel.sendAndWait(`${dotStuffed}\r\n.\r\n`,
       (value: string) => this.hasCode(value, 250), 30000);

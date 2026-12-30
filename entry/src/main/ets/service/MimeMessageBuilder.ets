@@ -6,7 +6,7 @@ export class MimeMessageBuilder {
   private encoder: util.TextEncoder = new util.TextEncoder();
   private base64: util.Base64Helper = new util.Base64Helper();
 
-  build(account: EmailAccount, draft: DraftMessage): string {
+  async build(account: EmailAccount, draft: DraftMessage): Promise<string> {
     const boundary: string = `mail_helper_${Date.now()}`;
     const alternativeBoundary: string = `${boundary}_alternative`;
     const recipients: string[] = this.addresses(draft.to);
@@ -34,7 +34,7 @@ export class MimeMessageBuilder {
     parts.push(`--${boundary}\r\nContent-Type: multipart/alternative; ` +
       `boundary="${alternativeBoundary}"\r\n\r\n${this.alternativeParts(alternativeBoundary, draft.body)}`);
     for (let index: number = 0; index < draft.attachments.length; index++) {
-      parts.push(this.attachmentPart(boundary, draft.attachments[index]));
+      parts.push(await this.attachmentPart(boundary, draft.attachments[index]));
     }
     parts.push(`--${boundary}--\r\n`);
     return `${headers.join('\r\n')}\r\n\r\n${parts.join('')}`;
@@ -115,18 +115,18 @@ export class MimeMessageBuilder {
     return lines.join('\r\n');
   }
 
-  private attachmentPart(boundary: string, attachment: MailAttachment): string {
+  private async attachmentPart(boundary: string, attachment: MailAttachment): Promise<string> {
     let file: fileIo.File | undefined = undefined;
     try {
-      file = fileIo.openSync(attachment.uri, fileIo.OpenMode.READ_ONLY);
-      const stat: fileIo.Stat = fileIo.statSync(file.fd);
+      file = await fileIo.open(attachment.uri, fileIo.OpenMode.READ_ONLY);
+      const stat: fileIo.Stat = await fileIo.stat(file.fd);
       if (stat.size > 20 * 1024 * 1024) {
         throw new Error(`附件 ${attachment.name} 超过 20 MB`);
       }
       const buffer: ArrayBuffer = new ArrayBuffer(stat.size);
-      const readSize: number = fileIo.readSync(file.fd, buffer);
+      const readSize: number = await fileIo.read(file.fd, buffer);
       const bytes: Uint8Array = new Uint8Array(buffer, 0, readSize);
-      const encoded: string = this.foldBase64(this.base64.encodeToStringSync(bytes));
+      const encoded: string = this.foldBase64(await this.base64.encodeToString(bytes));
       const mimeType: string = attachment.mimeType.length > 0 ? attachment.mimeType : 'application/octet-stream';
       const fileName: string = this.encodeHeader(attachment.name);
       return `--${boundary}\r\nContent-Type: ${mimeType}; name="${fileName}"\r\n` +
@@ -136,7 +136,7 @@ export class MimeMessageBuilder {
       throw new Error(`读取附件 ${attachment.name} 失败：${error}`);
     } finally {
       try {
-        if (file) fileIo.closeSync(file);
+        if (file) await fileIo.close(file);
       } catch (_closeError) {
       }
     }

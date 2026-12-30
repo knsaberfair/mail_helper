@@ -346,25 +346,28 @@ struct MailDetail {
     }
   }
 
-  private copyAttachmentToUri(sourceUri: string, destinationUri: string): void {
+  private async copyAttachmentToUri(sourceUri: string, destinationUri: string): Promise<void> {
     let source: fileIo.File | undefined = undefined;
     let destination: fileIo.File | undefined = undefined;
     try {
-      source = fileIo.openSync(this.cacheFilePath(sourceUri), fileIo.OpenMode.READ_ONLY);
-      destination = fileIo.openSync(destinationUri, fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
+      source = await fileIo.open(this.cacheFilePath(sourceUri), fileIo.OpenMode.READ_ONLY);
+      destination = await fileIo.open(destinationUri, fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
       const buffer: ArrayBuffer = new ArrayBuffer(64 * 1024);
-      let readLength: number = fileIo.readSync(source.fd, buffer);
+      let readLength: number = await fileIo.read(source.fd, buffer);
       while (readLength > 0) {
         const chunk: ArrayBuffer = readLength === buffer.byteLength ? buffer : buffer.slice(0, readLength);
-        fileIo.writeSync(destination.fd, chunk);
-        readLength = fileIo.readSync(source.fd, buffer);
+        await fileIo.write(destination.fd, chunk);
+        readLength = await fileIo.read(source.fd, buffer);
       }
     } catch (error) {
       throw new Error(`复制附件失败：${describeError(error)}`);
     } finally {
       try {
-        if (source) fileIo.closeSync(source);
-        if (destination) fileIo.closeSync(destination);
+        if (source) await fileIo.close(source);
+      } catch (_closeError) {
+      }
+      try {
+        if (destination) await fileIo.close(destination);
       } catch (_closeError) {
       }
     }
@@ -390,7 +393,7 @@ struct MailDetail {
       options.newFileNames = [fileName];
       const uris: string[] = await new picker.DocumentViewPicker(context).save(options);
       if (uris.length === 0) return;
-      this.copyAttachmentToUri(localAttachment.uri, uris[0]);
+      await this.copyAttachmentToUri(localAttachment.uri, uris[0]);
       this.showToast(`已导出 ${fileName}`);
     } catch (error) {
       const description: string = describeError(error);
