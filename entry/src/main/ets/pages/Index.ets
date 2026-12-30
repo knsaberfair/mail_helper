@@ -8,6 +8,33 @@ import { common } from '@kit.AbilityKit';
 import { DeepLinkBroker, IncomingMailListener, PushNavigationTarget } from '../service/DeepLinkBroker';
 import { BackendApi } from '../service/BackendApi';
 
+class MessageDataSource implements IDataSource {
+  private items: MailMessage[] = [];
+  private listeners: DataChangeListener[] = [];
+
+  totalCount(): number {
+    return this.items.length;
+  }
+
+  getData(index: number): MailMessage {
+    return this.items[index];
+  }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (!this.listeners.includes(listener)) this.listeners.push(listener);
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    const index: number = this.listeners.indexOf(listener);
+    if (index >= 0) this.listeners.splice(index, 1);
+  }
+
+  reload(items: MailMessage[]): void {
+    this.items = items;
+    this.listeners.forEach((listener: DataChangeListener) => listener.onDataReloaded());
+  }
+}
+
 @Entry
 @Component
 struct Index {
@@ -24,19 +51,20 @@ struct Index {
     this.handleIncomingMail(target);
   };
   @State private accounts: EmailAccount[] = [];
-  @State private messages: MailMessage[] = [];
+  private messageSource: MessageDataSource = new MessageDataSource();
+  @State @Watch('reloadMessageSource') private messages: MailMessage[] = [];
   @State private selectedAccountId: string = 'all';
   @State private selectedFolder: MailFolder = MailFolder.INBOX;
   @State private selectedFolderTitle: string = '统一收件箱';
   @State private starredOnly: boolean = false;
-  @State private searchText: string = '';
-  @State private quickFilter: string = 'all';
+  @State @Watch('reloadMessageSource') private searchText: string = '';
+  @State @Watch('reloadMessageSource') private quickFilter: string = 'all';
   @State private showSearch: boolean = false;
   @State private drawerOpen: boolean = false;
   @State private showAccountSelector: boolean = false;
   @State private isRefreshing: boolean = false;
   @State private isPullRefreshing: boolean = false;
-  @State private selectedIds: string[] = [];
+  @State @Watch('reloadMessageSource') private selectedIds: string[] = [];
   @State private pendingStarIds: string[] = [];
   @State private isOpeningComposer: boolean = false;
   @State private isOpeningMessage: boolean = false;
@@ -265,6 +293,10 @@ struct Index {
     this.archiveCount = (await this.repository.listMessages(this.selectedAccountId, MailFolder.ARCHIVE)).length;
     this.spamCount = (await this.repository.listMessages(this.selectedAccountId, MailFolder.SPAM)).length;
     this.trashCount = (await this.repository.listMessages(this.selectedAccountId, MailFolder.TRASH)).length;
+  }
+
+  private reloadMessageSource(): void {
+    this.messageSource.reload(this.visibleMessages());
   }
 
   private visibleMessages(): MailMessage[] {
@@ -1139,7 +1171,7 @@ struct Index {
             .padding({ left: 32, right: 32, bottom: 56 })
           } else {
             List({ space: 8 }) {
-              ForEach(this.visibleMessages(), (message: MailMessage) => {
+              LazyForEach(this.messageSource, (message: MailMessage) => {
                 ListItem() { this.messageItem(message) }
                   .swipeAction(this.swipeOptions(message))
               }, (message: MailMessage) => this.messageRenderKey(message))
